@@ -4,6 +4,14 @@ A running log of screen-reader accessibility features added to this OpenMW fork.
 Newest changes are listed first. (OpenMW's own engine changelog lives in
 `CHANGELOG.md`.)
 
+## 2026-10-06
+
+- **Both Bloodmoon ending cutscenes now have spoken audio descriptions.**
+  The bundled English tracks play automatically through your screen reader,
+  alongside the original voices and music. Nothing needs enabling. As with the
+  opening movie, slower speech rates can cause descriptions to overlap dialogue
+  or fall behind the scene.
+
 ## 2026-10-02
 
 - **Screenshot framing (experimental).** In gameplay, your screenshot key

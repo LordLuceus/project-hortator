@@ -308,8 +308,9 @@ Tamriel Rebuilt compatibility addon.
 ## Adding or replacing cutscene descriptions
 
 Project Hortator can speak timed descriptions alongside a foreground movie.
-The original Morrowind opening has an English description included. Background
-menu videos are not narrated, and other cutscenes need their own scripts.
+The original Morrowind opening and both Bloodmoon endings have English descriptions
+included. Background menu videos are not narrated, and other cutscenes need their
+own scripts.
 
 Create a normal OpenMW data folder with a `video` subfolder. Inside it, put a
 UTF-8, plain-text SRT file named after the **complete movie filename**, followed

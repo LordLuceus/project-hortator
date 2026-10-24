@@ -21,9 +21,10 @@ see **Reporting problems** at the bottom.
 
 ## Cutscene audio description
 
-The original Morrowind opening cutscene is described automatically through your
-screen reader, including its written introduction. There is nothing to enable,
-and it does not depend on the setting for reading dialogue subtitles aloud.
+The original Morrowind opening cutscene and both Bloodmoon ending cutscenes are
+described automatically through your screen reader. The opening description also
+includes its written introduction. There is nothing to enable, and narration
+does not depend on the setting for reading dialogue subtitles aloud.
 Other movies are unchanged unless a mod supplies a description for them.
 
 Descriptions follow the movie's playback clock and use your usual speech rate.
@@ -35,7 +36,8 @@ end of the movie also clears unfinished narration before returning to the game.
 Minimising the game stops current and queued speech; it is not replayed when
 you return, though later descriptions continue with the movie.
 
-Only the English description of the original opening is bundled. Translations,
+English descriptions of the original opening and both Bloodmoon endings are
+bundled. Translations,
 replacement movies and other cutscenes can use their own description files; see
 [Adding or replacing cutscene descriptions](ACCESSIBILITY_MODDING.html#adding-or-replacing-cutscene-descriptions)
 in the modding guide, which also explains how to disable a particular description.

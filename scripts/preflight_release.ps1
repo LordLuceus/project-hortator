@@ -33,6 +33,14 @@ try {
         $problems += @($docOut | Where-Object { $_ -match '^\s*-\s' } | ForEach-Object { "docs: " + $_.ToString().Trim() })
     }
 
+    # Description files must enter the build's explicit resource list; source
+    # presence alone does not put a newly authored track into the release ZIP.
+    $trackOut = & powershell -NoProfile -File (Join-Path $PSScriptRoot 'check_cutscene_descriptions.ps1') 2>&1
+    if ($LASTEXITCODE -ne 0) {
+        $problems += 'cutscene resource registration check failed'
+        $problems += @($trackOut | ForEach-Object { "cutscene resources: " + $_.ToString().Trim() })
+    }
+
     # --- 3. Encoding: no CRLF, no BOM in any player doc --------------------
     foreach ($f in Get-ChildItem -Filter 'ACCESSIBILITY_*.md') {
         $b = [IO.File]::ReadAllBytes($f.FullName)

@@ -3,8 +3,10 @@ if (NOT DEFINED OPENMW_RESOURCES_ROOT)
 endif()
 
 set(BUILTIN_DATA_MW_FILES
-    # Spoken descriptions for the original Morrowind opening movie.
+    # Spoken descriptions for the Morrowind opening and Bloodmoon endings.
     video/mw_intro.bik.ad.srt
+    video/bm_endgame.bik.ad.srt
+    video/bm_wereend.bik.ad.srt
 
     # Month names and date formatting
     l10n/Calendar/de.yaml
