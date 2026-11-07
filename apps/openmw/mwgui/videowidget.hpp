@@ -44,6 +44,8 @@ namespace MWGui
         /// Current movie playback position, in seconds (not wall-clock time).
         double getCurrentTime();
 
+        void commitFrame();
+
         /// Return true if a video is currently playing and it has an audio stream.
         bool hasAudioStream();
 

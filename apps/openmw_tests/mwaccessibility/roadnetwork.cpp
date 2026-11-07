@@ -109,7 +109,7 @@ namespace
             EXPECT_EQ(data.mHeights[34 * 65 + 2], 0.f);
             const auto* texture = mStore.get<ESM::LandTexture>().search(0, land->getPlugin());
             ASSERT_NE(texture, nullptr);
-            EXPECT_EQ(*texture, x == 1 ? "tx_ma_lavaflow.tga" : "tx_test_road.tga");
+            EXPECT_EQ(texture->getOriginal(), x == 1 ? "tx_ma_lavaflow.tga" : "tx_test_road.tga");
             const auto* cell = mStore.get<ESM::Cell>().search(x, 0);
             ASSERT_NE(cell, nullptr);
             EXPECT_EQ(cell->mName, x == 0 ? "Origin" : x == 2 ? "Destination" : "");

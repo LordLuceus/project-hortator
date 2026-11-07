@@ -87,13 +87,12 @@ namespace MWGui
         // Append the skills in \p skills (with the given section name) to \p out.
         void appendSkillItems(
             std::vector<A11y::SubItem>& out, const std::vector<ESM::RefId>& skills, const std::string& section) const;
-        // Compute the character's auto-calculated starting spells (race +
-        // birthsign powers + level-1 spells), de-duplicated, mirroring the list
-        // built in updateSkillArea() for the visual scroll area.
-        std::vector<ESM::RefId> computeStartingSpells() const;
+        // Compute valid starting spells (level-1 spells + race + birthsign powers),
+        // de-duplicated by record pointer, for both speech and the visual scroll area.
+        std::vector<const ESM::Spell*> computeStartingSpells() const;
         // Append the given spell type's entries (abilities / powers / spells)
         // from \p spells to \p out under \p section, with effect tooltips.
-        void appendSpellItems(std::vector<A11y::SubItem>& out, const std::vector<ESM::RefId>& spells, int spellType,
+        void appendSpellItems(std::vector<A11y::SubItem>& out, const std::vector<const ESM::Spell*>& spells, int spellType,
             const std::string& section) const;
 
         void addSkills(const std::vector<ESM::RefId>& skills, const std::string& titleId,

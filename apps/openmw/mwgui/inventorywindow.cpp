@@ -16,8 +16,6 @@
 
 #include <components/misc/strings/algorithm.hpp>
 
-#include <components/myguiplatform/myguitexture.hpp>
-
 #include <components/settings/values.hpp>
 
 #include "../mwbase/environment.hpp"
@@ -26,6 +24,9 @@
 #include "../mwbase/mechanicsmanager.hpp"
 #include "../mwbase/windowmanager.hpp"
 #include "../mwbase/world.hpp"
+
+#include "../mwrender/characterpreview.hpp"
+#include "../mwrender/renderingmanager.hpp"
 
 #include "../mwworld/action.hpp"
 #include "../mwworld/class.hpp"
@@ -86,8 +87,7 @@ namespace MWGui
         }
     }
 
-    InventoryWindow::InventoryWindow(DragAndDrop& dragAndDrop, ItemTransfer& itemTransfer, osg::Group* parent,
-        Resource::ResourceSystem* resourceSystem)
+    InventoryWindow::InventoryWindow(DragAndDrop& dragAndDrop, ItemTransfer& itemTransfer)
         : WindowPinnableBase("openmw_inventory_window.layout")
         , mDragAndDrop(&dragAndDrop)
         , mItemTransfer(&itemTransfer)
@@ -97,13 +97,13 @@ namespace MWGui
         , mGuiMode(GM_Inventory)
         , mLastXSize(0)
         , mLastYSize(0)
-        , mPreview(std::make_unique<MWRender::InventoryPreview>(parent, resourceSystem, MWMechanics::getPlayer()))
+        , mPreview(MWBase::Environment::get().getWorld()->getRenderingManager()->createInventoryPreview(
+              MWMechanics::getPlayer()))
         , mTrading(false)
         , mUpdateNextFrame(false)
         , mPendingControllerAction(ControllerAction::None)
     {
-        mPreviewTexture
-            = std::make_unique<MyGUIPlatform::OSGTexture>(mPreview->getTexture(), mPreview->getTextureStateSet());
+        mPreviewTexture = mPreview->makeGuiTexture();
         mPreview->rebuild();
 
         mMainWidget->castType<MyGUI::Window>()->eventWindowChangeCoord
@@ -213,6 +213,8 @@ namespace MWGui
 
         adjustPanes();
     }
+
+    InventoryWindow::~InventoryWindow() = default;
 
     void InventoryWindow::adjustPanes()
     {
@@ -1224,6 +1226,17 @@ namespace MWGui
 
         std::unique_ptr<MWWorld::Action> action = ptr.getClass().use(ptr, force);
 
+        // An ingredient without effects cannot be consumed
+        // Don't finish draganddrop; the stack on cursor doesn't change
+        if (type == ESM::Ingredient::sRecordId && action->isNullAction())
+        {
+            if (isFromDragAndDrop)
+                mDragAndDrop->update();
+            return;
+        }
+
+        const bool isConsumable = type == ESM::Potion::sRecordId || type == ESM::Ingredient::sRecordId;
+
         MWWorld::InventoryStore& invStore = mPtr.getClass().getInventoryStore(mPtr);
         auto [eqSlots, canStack] = ptr.getClass().getEquipmentSlots(ptr);
         int useCount = isFromDragAndDrop ? static_cast<int>(mDragAndDrop->mDraggedCount) : ptr.getCellRef().getCount();
@@ -1245,8 +1258,8 @@ namespace MWGui
         if (isFromDragAndDrop)
         {
             // Feature: Don't finish draganddrop if potion or ingredient was used
-            if (type == ESM::Potion::sRecordId || type == ESM::Ingredient::sRecordId)
-                mDragAndDrop->update();
+            if (isConsumable)
+                mDragAndDrop->onItemConsumed();
             else if (!willEquip)
                 mDragAndDrop->drop(mTradeModel, mItemView);
             else
@@ -1474,6 +1487,13 @@ namespace MWGui
         const MWMechanics::NpcStats& playerStats = player.getClass().getNpcStats(player);
         if (playerStats.isParalyzed() || playerStats.getKnockedDown() || playerStats.isDead())
             return;
+
+        std::unique_ptr<MWWorld::Action> werewolfAction = object.getClass().getWerewolfRefusalAction(player);
+        if (werewolfAction)
+        {
+            werewolfAction->execute(player);
+            return;
+        }
 
         MWBase::Environment::get().getMechanicsManager()->itemTaken(player, object, MWWorld::Ptr(), count);
 

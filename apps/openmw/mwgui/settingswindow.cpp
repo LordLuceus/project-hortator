@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdio>
 #include <vector>
 
@@ -50,6 +51,7 @@
 #include "../mwbase/world.hpp"
 #include "../mwlua/luamanagerimp.hpp"
 
+#include "accessibility/settingsadaptation.hpp"
 #include "accessibility/speech.hpp"
 #include "confirmationdialog.hpp"
 #include "weightedsearch.hpp"
@@ -76,23 +78,6 @@ namespace
 
         Log(Debug::Warning) << "Warning: Invalid texture filtering options: " << mipFilter << ", " << magFilter;
         return "#{OMWEngine:TextureFilteringOther}";
-    }
-
-    MyGUI::UString lightingMethodToStr(SceneUtil::LightingMethod method)
-    {
-        std::string_view result;
-        switch (method)
-        {
-            case SceneUtil::LightingMethod::PerObjectUniform:
-                result = "#{OMWEngine:LightingMethodShadersCompatibility}";
-                break;
-            case SceneUtil::LightingMethod::SingleUBO:
-            default:
-                result = "#{OMWEngine:LightingMethodShaders}";
-                break;
-        }
-
-        return MyGUI::LanguageManager::getInstance().replaceTags(MyGUI::UString(result));
     }
 
     bool sortResolutions(std::pair<int, int> left, std::pair<int, int> right)
@@ -125,16 +110,17 @@ namespace
         return widget->getUserString("SettingValueType");
     }
 
-    void getSettingMinMax(MyGUI::Widget* widget, float& min, float& max)
+    template <class T>
+    void getSettingMinMax(MyGUI::Widget* widget, T& min, T& max)
     {
         const char* settingMin = "SettingMin";
         const char* settingMax = "SettingMax";
-        min = 0.f;
-        max = 1.f;
+        min = 0;
+        max = 1;
         if (!widget->getUserString(settingMin).empty())
-            min = MyGUI::utility::parseFloat(widget->getUserString(settingMin));
+            min = MyGUI::utility::parseValue<T>(widget->getUserString(settingMin));
         if (!widget->getUserString(settingMax).empty())
-            max = MyGUI::utility::parseFloat(widget->getUserString(settingMax));
+            max = MyGUI::utility::parseValue<T>(widget->getUserString(settingMax));
     }
 
     void updateMaxLightsComboBox(MyGUI::ComboBox* box)
@@ -174,11 +160,9 @@ namespace
         }
         if (valueType == "Integer")
         {
-            float min, max;
+            int min, max;
             getSettingMinMax(scroll, min, max);
-            const size_t range = scroll->getScrollRange();
-            float value = range > 1 ? scroll->getScrollPosition() / float(range - 1) : 0.f;
-            int intVal = static_cast<int>(min + (max - min) * value);
+            const int intVal = MWGui::A11y::integerSettingValue(min, scroll->getScrollPosition());
             std::snprintf(buf, sizeof(buf), "%d", intVal);
             return buf;
         }
@@ -186,6 +170,39 @@ namespace
         // (e.g. difficulty in [-100..100] mapped 0..200).
         std::snprintf(buf, sizeof(buf), "%d", static_cast<int>(scroll->getScrollPosition()));
         return buf;
+    }
+
+    void updateAnisotropyComboBox(MyGUI::ComboBox* box)
+    {
+        const int anisotropy = Settings::general().mAnisotropy;
+        if (anisotropy <= 1)
+            box->setIndexSelected(0);
+        else if (anisotropy <= 2)
+            box->setIndexSelected(1);
+        else if (anisotropy <= 4)
+            box->setIndexSelected(2);
+        else if (anisotropy <= 8)
+            box->setIndexSelected(3);
+        else
+            box->setIndexSelected(4);
+    }
+
+    void updateShadowMapResolutionComboBox(MyGUI::ComboBox* box)
+    {
+        const int resolution = Settings::shadows().mShadowMapResolution;
+        if (resolution == 512)
+            box->setIndexSelected(0);
+        else if (resolution == 1024)
+            box->setIndexSelected(1);
+        else if (resolution == 2048)
+            box->setIndexSelected(2);
+        else if (resolution == 4096)
+            box->setIndexSelected(3);
+        else
+        {
+            box->addItem(std::to_string(resolution), resolution);
+            box->setIndexSelected(4);
+        }
     }
 
     void updateSliderLabel(MyGUI::ScrollBar* scroller, MyGUI::TextBox* textBox,
@@ -234,7 +251,7 @@ namespace MWGui
                 std::string_view valueType = getSettingValueType(current);
                 std::vector<icu::UnicodeString> argNames;
                 std::vector<icu::Formattable> args;
-                if (valueType == "Float" || valueType == "Integer" || valueType == "Cell")
+                if (valueType == "Float" || valueType == "Cell")
                 {
                     // TODO: ScrollBar isn't meant for this. should probably use a dedicated FloatSlider widget
                     float min, max;
@@ -247,24 +264,26 @@ namespace MWGui
                         argNames.emplace_back("cells");
                         args.emplace_back(value / Constants::CellSizeInUnits);
                     }
-                    else if (valueType == "Float")
+                    else
                     {
                         value = Settings::get<float>(getSettingCategory(current), getSettingName(current));
                         argNames.emplace_back("value");
                         args.emplace_back(value);
                     }
-                    else
-                    {
-                        const int intValue = Settings::get<int>(getSettingCategory(current), getSettingName(current));
-                        argNames.emplace_back("value");
-                        args.emplace_back(intValue);
-                        value = static_cast<float>(intValue);
-                    }
 
                     value = std::clamp(value, min, max);
                     value = (value - min) / (max - min);
 
-                    scroll->setScrollPosition(static_cast<size_t>(value * (scroll->getScrollRange() - 1)));
+                    scroll->setScrollPosition(static_cast<size_t>(std::round(value * (scroll->getScrollRange() - 1))));
+                }
+                else if (valueType == "Integer")
+                {
+                    int min, max;
+                    getSettingMinMax(scroll, min, max);
+                    const int value = Settings::get<int>(getSettingCategory(current), getSettingName(current));
+                    argNames.emplace_back("value");
+                    args.emplace_back(value);
+                    scroll->setScrollPosition(static_cast<size_t>(std::clamp(value, min, max) - min));
                 }
                 else
                 {
@@ -688,6 +707,12 @@ namespace MWGui
             element.label = "#{OMWEngine:WindowMode}";
         else if (widget == mVSyncModeList)
             element.label = "#{OMWEngine:VSync}";
+        else if (widget == mShadowPlanesComputationMethod)
+            element.label = "#{OMWEngine:ShadowPlanesComputationMethod}";
+        else if (widget == mShadowMapResolution)
+            element.label = "#{OMWEngine:ShadowMapResolution}";
+        else if (widget == mMaxLights)
+            element.label = "#{OMWEngine:MaxLights}";
 
         // Baked-label sliders (Difficulty, Actors Processing Range, FOV,
         // Gamma...) put the *name and value together* in their label caption
@@ -773,7 +798,9 @@ namespace MWGui
         while (it.next())
         {
             MyGUI::Widget* current = it.current();
-            if (!current->getVisible())
+            // Keep conditional lighting controls in the list: Screen checks
+            // inherited visibility when navigating, including after toggles.
+            if (!current->getVisible() && current != mClassicFalloffWidget && current != mMinimumBrightnessScroll)
                 continue; // skip hidden sub-tabs / unused sliders
 
             // The dynamically-built controls list gets bespoke pairing.
@@ -784,6 +811,11 @@ namespace MWGui
             }
 
             const std::string_view type = getSettingType(current);
+            // The max-lights label uses a zero-size slider solely for value
+            // formatting; the combo box is the actual control.
+            if (type == sliderType && getSettingCategory(current) == "Shaders"
+                && getSettingName(current) == "max lights")
+                continue;
             const bool isSetting = (type == sliderType || type == checkButtonType);
             auto* combo = current->castType<MyGUI::ComboBox>(false);
             auto* list = current->castType<MyGUI::ListBox>(false);
@@ -802,6 +834,14 @@ namespace MWGui
 
     namespace
     {
+        // Lua content is attached beneath a padding/clipping wrapper (and may
+        // be slotted into a template). Structural layout checks must use the
+        // logical content order, not MyGUI's implementation children.
+        std::vector<MyGUI::Widget*> logicalChildren(MyGUI::Widget* root)
+        {
+            return A11y::logicalSettingChildren<LuaUi::WidgetExtension>(root);
+        }
+
         // First non-empty text caption anywhere in a subtree. Used to read a
         // control's state text (e.g. a checkbox's Yes/No lives in a child) and
         // a row's title (the first LuaText under the row's title layout).
@@ -897,17 +937,17 @@ namespace MWGui
         // (used for editable field contents and select value labels).
         std::string firstAnyCaption(MyGUI::Widget* root)
         {
+            std::string cap;
+            if (auto* tb = root->castType<MyGUI::TextBox>(false))
+                cap = tb->getCaption();
+            else if (auto* eb = root->castType<MyGUI::EditBox>(false))
+                cap = eb->getCaption();
+            if (!cap.empty())
+                return cap;
             MyGUI::EnumeratorWidgetPtr it = root->getEnumerator();
             while (it.next())
             {
                 MyGUI::Widget* c = it.current();
-                std::string cap;
-                if (auto* tb = c->castType<MyGUI::TextBox>(false))
-                    cap = tb->getCaption();
-                else if (auto* eb = c->castType<MyGUI::EditBox>(false))
-                    cap = eb->getCaption();
-                if (!cap.empty())
-                    return cap;
                 if (std::string deep = firstAnyCaption(c); !deep.empty())
                     return deep;
             }
@@ -922,20 +962,7 @@ namespace MWGui
         // child and return the first caption found among the rest.
         std::string rowValueText(MyGUI::Widget* row)
         {
-            MyGUI::EnumeratorWidgetPtr it = row->getEnumerator();
-            bool first = true;
-            while (it.next())
-            {
-                MyGUI::Widget* c = it.current();
-                if (first)
-                {
-                    first = false; // titleLayout: holds title + description, not the value
-                    continue;
-                }
-                if (std::string cap = firstAnyCaption(c); !cap.empty())
-                    return cap;
-            }
-            return {};
+            return A11y::settingRowValue(logicalChildren(row), firstAnyCaption);
         }
     }
 
@@ -944,7 +971,10 @@ namespace MWGui
         MyGUI::Widget* group = findByName(mScriptAdapter, groupName);
         if (!group)
             return nullptr;
-        return findByName(group, settingKey);
+        // Restrict lookup to rows, so a setting key cannot resolve to a
+        // header, template widget, or the settings container itself.
+        MyGUI::Widget* settings = findByName(group, "settings");
+        return A11y::findSettingRow(logicalChildren(settings), settingKey);
     }
 
     void SettingsWindow::watchScriptValue(const std::string& groupName, const std::string& settingKey,
@@ -998,8 +1028,8 @@ namespace MWGui
                 gatherText(c);
             }
         };
-        if (MyGUI::EnumeratorWidgetPtr rowIt = row->getEnumerator(); rowIt.next())
-            gatherText(rowIt.current()); // first child only = the title layout
+        if (MyGUI::Widget* titleLayout = A11y::settingRowTitle(logicalChildren(row)))
+            gatherText(titleLayout);
 
         std::string title = texts.empty() ? std::string() : texts.front();
         std::string description;
@@ -1120,24 +1150,20 @@ namespace MWGui
         if (!root)
             return;
 
-        MyGUI::EnumeratorWidgetPtr it = root->getEnumerator();
-        while (it.next())
+        for (MyGUI::Widget* current : logicalChildren(root))
         {
-            MyGUI::Widget* current = it.current();
             if (!current->getVisible())
                 continue;
 
             const std::string name(current->getName());
 
-            // A settings container: each direct child is one setting row. The
+            // A settings container: each logical child is one setting row. The
             // row's own name is the setting key; combined with the enclosing
             // group name it uniquely (and stably) identifies the row.
             if (name == "settings")
             {
-                MyGUI::EnumeratorWidgetPtr rows = current->getEnumerator();
-                while (rows.next())
+                for (MyGUI::Widget* row : logicalChildren(current))
                 {
-                    MyGUI::Widget* row = rows.current();
                     if (!row->getVisible())
                         continue;
                     // Named rows are real settings; the unnamed flexes between
@@ -1366,13 +1392,12 @@ namespace MWGui
         getWidget(mVSyncModeList, "VSyncModeList");
         getWidget(mWindowBorderButton, "WindowBorderButton");
         getWidget(mTextureFilteringButton, "TextureFilteringButton");
+        getWidget(mAnisotropy, "Anisotropy");
         getWidget(mControlsBox, "ControlsBox");
         getWidget(mResetControlsButton, "ResetControlsButton");
         getWidget(mKeyboardSwitch, "KeyboardButton");
         getWidget(mControllerSwitch, "ControllerButton");
         getWidget(mWaterRefractionButton, "WaterRefractionButton");
-        getWidget(mSunlightScatteringButton, "SunlightScatteringButton");
-        getWidget(mWobblyShoresButton, "WobblyShoresButton");
         getWidget(mWaterTextureSize, "WaterTextureSize");
         getWidget(mWaterReflectionDetail, "WaterReflectionDetail");
         getWidget(mWaterRainRippleDetail, "WaterRainRippleDetail");
@@ -1380,7 +1405,7 @@ namespace MWGui
         getWidget(mSecondaryLanguage, "SecondaryLanguage");
         getWidget(mGmstOverridesL10n, "GmstOverridesL10nButton");
         getWidget(mWindowModeHint, "WindowModeHint");
-        getWidget(mLightingMethodButton, "LightingMethodButton");
+        getWidget(mClusteredLightingButton, "ClusteredLightingButton");
         getWidget(mLightsResetButton, "LightsResetButton");
         getWidget(mMaxLights, "MaxLights");
         getWidget(mScriptFilter, "ScriptFilter");
@@ -1389,6 +1414,15 @@ namespace MWGui
         getWidget(mScriptView, "ScriptView");
         getWidget(mScriptAdapter, "ScriptAdapter");
         getWidget(mScriptDisabled, "ScriptDisabled");
+        getWidget(mClassicFalloffWidget, "ClassicFalloffWidget");
+        getWidget(mMinimumBrightnessText, "MinimumBrightnessText");
+        getWidget(mMinimumBrightnessScroll, "MinimumBrightnessScroll");
+        getWidget(mActorShadowsButton, "ActorShadowsButton");
+        getWidget(mPlayerShadowsButton, "PlayerShadowsButton");
+        getWidget(mTerrainShadowsButton, "TerrainShadowsButton");
+        getWidget(mObjectShadowsButton, "ObjectShadowsButton");
+        getWidget(mShadowPlanesComputationMethod, "ShadowPlanesComputationMethod");
+        getWidget(mShadowMapResolution, "ShadowMapResolution");
 
 #ifndef WIN32
         // hide gamma controls since it currently does not work under Linux
@@ -1411,10 +1445,9 @@ namespace MWGui
         mOkButton->eventMouseButtonClick += MyGUI::newDelegate(this, &SettingsWindow::onOkButtonClicked);
         mTextureFilteringButton->eventComboChangePosition
             += MyGUI::newDelegate(this, &SettingsWindow::onTextureFilteringChanged);
+        mAnisotropy->eventComboChangePosition += MyGUI::newDelegate(this, &SettingsWindow::onAnisotropyChanged);
         mResolutionList->eventListChangePosition += MyGUI::newDelegate(this, &SettingsWindow::onResolutionSelected);
 
-        mWaterRefractionButton->eventMouseButtonClick
-            += MyGUI::newDelegate(this, &SettingsWindow::onRefractionButtonClicked);
         mWaterTextureSize->eventComboChangePosition
             += MyGUI::newDelegate(this, &SettingsWindow::onWaterTextureSizeChanged);
         mWaterReflectionDetail->eventComboChangePosition
@@ -1422,11 +1455,21 @@ namespace MWGui
         mWaterRainRippleDetail->eventComboChangePosition
             += MyGUI::newDelegate(this, &SettingsWindow::onWaterRainRippleDetailChanged);
 
-        mLightingMethodButton->eventComboChangePosition
-            += MyGUI::newDelegate(this, &SettingsWindow::onLightingMethodButtonChanged);
         mLightsResetButton->eventMouseButtonClick
             += MyGUI::newDelegate(this, &SettingsWindow::onLightsResetButtonClicked);
         mMaxLights->eventComboChangePosition += MyGUI::newDelegate(this, &SettingsWindow::onMaxLightsChanged);
+
+        mActorShadowsButton->eventMouseButtonClick += MyGUI::newDelegate(this, &SettingsWindow::onShadowsButtonClicked);
+        mPlayerShadowsButton->eventMouseButtonClick
+            += MyGUI::newDelegate(this, &SettingsWindow::onShadowsButtonClicked);
+        mTerrainShadowsButton->eventMouseButtonClick
+            += MyGUI::newDelegate(this, &SettingsWindow::onShadowsButtonClicked);
+        mObjectShadowsButton->eventMouseButtonClick
+            += MyGUI::newDelegate(this, &SettingsWindow::onShadowsButtonClicked);
+        mShadowPlanesComputationMethod->eventComboChangePosition
+            += MyGUI::newDelegate(this, &SettingsWindow::onComputeSceneBoundsChanged);
+        mShadowMapResolution->eventComboChangePosition
+            += MyGUI::newDelegate(this, &SettingsWindow::onShadowMapResolutionChanged);
 
         mWindowModeList->eventComboChangePosition += MyGUI::newDelegate(this, &SettingsWindow::onWindowModeChanged);
         mVSyncModeList->eventComboChangePosition += MyGUI::newDelegate(this, &SettingsWindow::onVSyncModeChanged);
@@ -1471,6 +1514,7 @@ namespace MWGui
 
         mTextureFilteringButton->setCaptionWithReplacing(
             textureFilteringToStr(Settings::general().mTextureMipmap, Settings::general().mTextureMinFilter));
+        updateAnisotropyComboBox(mAnisotropy);
 
         int waterTextureSize = Settings::water().mRttSize;
         if (waterTextureSize >= 512)
@@ -1486,11 +1530,17 @@ namespace MWGui
         const int waterRainRippleDetail = Settings::water().mRainRippleDetail;
         mWaterRainRippleDetail->setIndexSelected(waterRainRippleDetail);
 
-        const bool waterRefraction = Settings::water().mRefraction;
-        mSunlightScatteringButton->setEnabled(waterRefraction);
-        mWobblyShoresButton->setEnabled(waterRefraction);
-
         updateMaxLightsComboBox(mMaxLights);
+
+        const std::string& shadowMethod = Settings::shadows().mComputeSceneBounds;
+        if (shadowMethod == "bounds")
+            mShadowPlanesComputationMethod->setIndexSelected(0);
+        else if (shadowMethod == "primitives")
+            mShadowPlanesComputationMethod->setIndexSelected(1);
+        else
+            mShadowPlanesComputationMethod->setIndexSelected(2);
+
+        updateShadowMapResolutionComboBox(mShadowMapResolution);
 
         const Settings::WindowMode windowMode = Settings::video().mWindowMode;
         mWindowBorderButton->setEnabled(
@@ -1644,14 +1694,6 @@ namespace MWGui
         }
     }
 
-    void SettingsWindow::onRefractionButtonClicked(MyGUI::Widget* /*sender*/)
-    {
-        const bool refractionEnabled = Settings::water().mRefraction;
-
-        mSunlightScatteringButton->setEnabled(refractionEnabled);
-        mWobblyShoresButton->setEnabled(refractionEnabled);
-    }
-
     void SettingsWindow::onWaterTextureSizeChanged(MyGUI::ComboBox* /*sender*/, size_t pos)
     {
         int size = 0;
@@ -1674,21 +1716,6 @@ namespace MWGui
     void SettingsWindow::onWaterRainRippleDetailChanged(MyGUI::ComboBox* /*sender*/, size_t pos)
     {
         Settings::water().mRainRippleDetail.set(static_cast<int>(pos));
-        apply();
-    }
-
-    void SettingsWindow::onLightingMethodButtonChanged(MyGUI::ComboBox* sender, size_t pos)
-    {
-        if (pos == MyGUI::ITEM_NONE)
-            return;
-
-        sender->setCaptionWithReplacing(sender->getItemNameAt(sender->getIndexSelected()));
-
-        MWBase::Environment::get().getWindowManager()->interactiveMessageBox(
-            "#{OMWEngine:ChangeRequiresRestart}", { "#{Interface:OK}" }, true);
-
-        Settings::shaders().mLightingMethod.set(
-            Settings::parseLightingMethod(*sender->getItemDataAt<std::string>(pos)));
         apply();
     }
 
@@ -1774,6 +1801,7 @@ namespace MWGui
 
         Settings::shaders().mForcePerPixelLighting.reset();
         Settings::shaders().mClassicFalloff.reset();
+        Settings::shaders().mParticlePointLighting.reset();
         Settings::shaders().mClampLighting.reset();
         Settings::shaders().mMatchSunlightToSun.reset();
         Settings::shaders().mLightRadiusMultiplier.reset();
@@ -1781,11 +1809,8 @@ namespace MWGui
         Settings::shaders().mLightFadeStart.reset();
         Settings::shaders().mMinimumInteriorBrightness.reset();
         Settings::shaders().mMaxLights.reset();
-        Settings::shaders().mLightingMethod.reset();
+        Settings::shaders().mClusteredLighting.reset();
 
-        const SceneUtil::LightingMethod lightingMethod = Settings::shaders().mLightingMethod;
-        const std::size_t lightIndex = mLightingMethodButton->findItemIndexWith(lightingMethodToStr(lightingMethod));
-        mLightingMethodButton->setIndexSelected(lightIndex);
         updateMaxLightsComboBox(mMaxLights);
 
         apply();
@@ -1845,6 +1870,112 @@ namespace MWGui
         apply();
     }
 
+    void SettingsWindow::onAnisotropyChanged(MyGUI::ComboBox* /*sender*/, size_t pos)
+    {
+        if (pos == MyGUI::ITEM_NONE)
+            return;
+
+        auto& generalSettings = Settings::general();
+        switch (pos)
+        {
+            case 0:
+                generalSettings.mAnisotropy.set(0);
+                break;
+            case 1:
+                generalSettings.mAnisotropy.set(2);
+                break;
+            case 2:
+                generalSettings.mAnisotropy.set(4);
+                break;
+            case 3:
+                generalSettings.mAnisotropy.set(8);
+                break;
+            case 4:
+                generalSettings.mAnisotropy.set(16);
+                break;
+            default:
+                Log(Debug::Warning) << "Unexpected anisotropy option pos " << pos;
+                break;
+        }
+
+        apply();
+    }
+
+    void SettingsWindow::onShadowsButtonClicked(MyGUI::Widget* /*sender*/)
+    {
+        auto& shadowSettings = Settings::shadows();
+        shadowSettings.mEnableShadows.set(shadowSettings.mActorShadows || shadowSettings.mPlayerShadows
+            || shadowSettings.mTerrainShadows || shadowSettings.mObjectShadows);
+        apply();
+    }
+
+    void SettingsWindow::onComputeSceneBoundsChanged(MyGUI::ComboBox* sender, size_t pos)
+    {
+        if (pos == MyGUI::ITEM_NONE)
+            return;
+
+        if (pos == 1 && mShowShadowPlanesMethodWarning)
+        {
+            MWBase::Environment::get().getWindowManager()->interactiveMessageBox(
+                "#{OMWEngine:ShadowPlanesComputationMethodWarning}", { "#{Interface:OK}" }, true);
+            mShowShadowPlanesMethodWarning = false;
+        }
+
+        auto& shadowSettings = Settings::shadows();
+        switch (pos)
+        {
+            case 0:
+                shadowSettings.mComputeSceneBounds.set("bounds");
+                break;
+            case 1:
+                shadowSettings.mComputeSceneBounds.set("primitives");
+                break;
+            case 2:
+                shadowSettings.mComputeSceneBounds.set("none");
+                break;
+            default:
+                Log(Debug::Warning) << "Unexpected shadow planes computation method pos " << pos;
+                break;
+        }
+
+        apply();
+    }
+
+    void SettingsWindow::onShadowMapResolutionChanged(MyGUI::ComboBox* sender, size_t pos)
+    {
+        if (pos == MyGUI::ITEM_NONE)
+            return;
+
+        auto& shadowSettings = Settings::shadows();
+        switch (pos)
+        {
+            case 0:
+                shadowSettings.mShadowMapResolution.set(512);
+                break;
+            case 1:
+                shadowSettings.mShadowMapResolution.set(1024);
+                break;
+            case 2:
+                shadowSettings.mShadowMapResolution.set(2048);
+                break;
+            case 3:
+                shadowSettings.mShadowMapResolution.set(4096);
+                break;
+            case 4:
+            {
+                int* resolution = sender->getItemDataAt<int>(4);
+                if (resolution)
+                    shadowSettings.mShadowMapResolution.set(*resolution);
+                break;
+            }
+            default:
+                Log(Debug::Warning) << "Unexpected shadow map resolution pos " << pos;
+                break;
+        }
+
+        apply();
+    }
+
     void SettingsWindow::onResChange(int /*width*/, int /*height*/)
     {
         center();
@@ -1858,7 +1989,7 @@ namespace MWGui
             std::vector<icu::UnicodeString> argNames;
             std::vector<icu::Formattable> args;
             std::string_view valueType = getSettingValueType(scroller);
-            if (valueType == "Float" || valueType == "Integer" || valueType == "Cell")
+            if (valueType == "Float" || valueType == "Cell")
             {
                 float value = pos / float(scroller->getScrollRange() - 1);
 
@@ -1872,19 +2003,21 @@ namespace MWGui
                     argNames.emplace_back("cells");
                     args.emplace_back(value / Constants::CellSizeInUnits);
                 }
-                else if (valueType == "Float")
+                else
                 {
                     Settings::get<float>(getSettingCategory(scroller), getSettingName(scroller)).set(value);
                     argNames.emplace_back("value");
                     args.emplace_back(value);
                 }
-                else
-                {
-                    int intValue = static_cast<int>(value);
-                    Settings::get<int>(getSettingCategory(scroller), getSettingName(scroller)).set(intValue);
-                    argNames.emplace_back("value");
-                    args.emplace_back(intValue);
-                }
+            }
+            else if (valueType == "Integer")
+            {
+                int min, max;
+                getSettingMinMax(scroller, min, max);
+                const int value = A11y::integerSettingValue(min, pos);
+                Settings::get<int>(getSettingCategory(scroller), getSettingName(scroller)).set(value);
+                argNames.emplace_back("value");
+                args.emplace_back(value);
             }
             else
             {
@@ -1922,6 +2055,8 @@ namespace MWGui
         MWBase::Environment::get().getInputManager()->processChangedSettings(changed);
         MWBase::Environment::get().getMechanicsManager()->processChangedSettings(changed);
         Settings::Manager::resetPendingChanges();
+
+        updateLightSettings();
     }
 
     void SettingsWindow::onKeyboardSwitchClicked(MyGUI::Widget* /*sender*/)
@@ -2000,25 +2135,15 @@ namespace MWGui
 
     void SettingsWindow::updateLightSettings()
     {
-        auto lightingMethod = MWBase::Environment::get().getResourceSystem()->getSceneManager()->getLightingMethod();
-        MyGUI::UString lightingMethodStr = lightingMethodToStr(lightingMethod);
+        mClusteredLightingButton->setEnabled(
+            MWBase::Environment::get().getResourceSystem()->getSceneManager()->isClusteredLightingSupported());
 
-        mLightingMethodButton->removeAllItems();
+        const bool isClustered = Settings::shaders().mClusteredLighting;
+        const bool isClassic = !isClustered && Settings::shaders().mClassicFalloff;
 
-        std::array<SceneUtil::LightingMethod, 2> methods = {
-            SceneUtil::LightingMethod::PerObjectUniform,
-            SceneUtil::LightingMethod::SingleUBO,
-        };
-
-        for (const auto& method : methods)
-        {
-            if (!MWBase::Environment::get().getResourceSystem()->getSceneManager()->isSupportedLightingMethod(method))
-                continue;
-
-            mLightingMethodButton->addItem(
-                lightingMethodToStr(method), SceneUtil::LightManager::getLightingMethodString(method));
-        }
-        mLightingMethodButton->setIndexSelected(mLightingMethodButton->findItemIndexWith(lightingMethodStr));
+        mClassicFalloffWidget->setVisible(!isClustered);
+        mMinimumBrightnessText->setVisible(!isClassic);
+        mMinimumBrightnessScroll->setVisible(!isClassic);
     }
 
     void SettingsWindow::updateWindowModeSettings()
@@ -2028,7 +2153,10 @@ namespace MWGui
 
         mWindowModeList->setIndexSelected(windowModeIndex);
 
-        if (windowMode != Settings::WindowMode::Windowed && windowModeIndex != MyGUI::ITEM_NONE)
+        mWindowBorderButton->setEnabled(windowMode == Settings::WindowMode::Windowed);
+
+        // Windowed fullscreen uses the desktop size, which need not match an exclusive fullscreen mode.
+        if (windowMode == Settings::WindowMode::Fullscreen)
         {
             // check if this resolution is supported in fullscreen
             if (mResolutionList->getIndexSelected() != MyGUI::ITEM_NONE)
@@ -2069,8 +2197,6 @@ namespace MWGui
                     Settings::video().mResolutionY.set(fallbackY);
                 }
             }
-
-            mWindowBorderButton->setEnabled(false);
         }
 
         if (windowMode == Settings::WindowMode::WindowedFullscreen)

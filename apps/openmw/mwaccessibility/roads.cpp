@@ -95,8 +95,8 @@ namespace MWAccessibility
             if (it != cache.end())
                 return it->second;
 
-            const std::string* name = textureStore.search(vtex - 1, plugin);
-            const bool road = name != nullptr && isRoadTexture(*name);
+            const ESM::Path* name = textureStore.search(vtex - 1, plugin);
+            const bool road = name != nullptr && isRoadTexture(name->getOriginal());
             cache.emplace(key, road);
             return road;
         }

@@ -95,7 +95,7 @@ namespace MWGui
             widget->setUserString("ToolTipLayout", "AttributeToolTip");
             widget->setUserString("Caption_AttributeName", attribute.mName);
             widget->setUserString("Caption_AttributeDescription", attribute.mDescription);
-            widget->setUserString("ImageTexture_AttributeImage", attribute.mIcon);
+            widget->setUserString("ImageTexture_AttributeImage", attribute.mIcon.getNormalized());
             widget->setAttributeId(attribute.mId);
             widget->setAttributeValue(Widgets::MWAttribute::AttributeValue());
             coord.top += coord.height;
@@ -526,7 +526,7 @@ namespace MWGui
 
             const std::string name = skill->mName;
             const std::string description = skill->mDescription;
-            const ESM::RefId governingId = ESM::Attribute::indexToRefId(skill->mData.mAttribute);
+            const ESM::RefId governingId = skill->mData.mAttribute;
 
             A11y::SubItem item;
             item.label = name + " " + MyGUI::utility::toString(modified);
@@ -547,9 +547,9 @@ namespace MWGui
         }
     }
 
-    std::vector<ESM::RefId> ReviewDialog::computeStartingSpells() const
+    std::vector<const ESM::Spell*> ReviewDialog::computeStartingSpells() const
     {
-        std::vector<ESM::RefId> spells;
+        std::vector<const ESM::Spell*> spells;
         const MWWorld::ESMStore& store = *MWBase::Environment::get().getESMStore();
 
         const ESM::Race* race = nullptr;
@@ -560,21 +560,22 @@ namespace MWGui
         for (const auto& [key, value] : mAttributeWidgets)
             attributes[key] = value->getAttributeValue();
 
+        const auto& spellStore = store.get<ESM::Spell>();
+        auto appendSpell = [&](const ESM::RefId& spellId) {
+            const ESM::Spell* spell = spellStore.search(spellId);
+            if (spell && std::find(spells.begin(), spells.end(), spell) == spells.end())
+                spells.push_back(spell);
+        };
+
         // Level-1 auto-calculated spells from skills / attributes / race.
-        for (ESM::RefId& spellId : MWMechanics::autoCalcPlayerSpells(mSkillValues, attributes, race))
-        {
-            if (std::find(spells.begin(), spells.end(), spellId) == spells.end())
-                spells.push_back(spellId);
-        }
+        for (const ESM::RefId& spellId : MWMechanics::autoCalcPlayerSpells(mSkillValues, attributes, race))
+            appendSpell(spellId);
 
         // Racial powers.
         if (race)
         {
             for (const ESM::RefId& spellId : race->mPowers.mList)
-            {
-                if (std::find(spells.begin(), spells.end(), spellId) == spells.end())
-                    spells.push_back(spellId);
-            }
+                appendSpell(spellId);
         }
 
         // Birthsign powers.
@@ -582,28 +583,23 @@ namespace MWGui
         {
             const ESM::BirthSign* sign = store.get<ESM::BirthSign>().find(mBirthSignId);
             for (const ESM::RefId& spellId : sign->mPowers.mList)
-            {
-                if (std::find(spells.begin(), spells.end(), spellId) == spells.end())
-                    spells.push_back(spellId);
-            }
+                appendSpell(spellId);
         }
 
         return spells;
     }
 
-    void ReviewDialog::appendSpellItems(std::vector<A11y::SubItem>& out, const std::vector<ESM::RefId>& spells,
+    void ReviewDialog::appendSpellItems(std::vector<A11y::SubItem>& out, const std::vector<const ESM::Spell*>& spells,
         int spellType, const std::string& section) const
     {
-        const MWWorld::ESMStore& store = *MWBase::Environment::get().getESMStore();
         // Abilities are constant effects (no duration / range); powers and
         // spells are timed.
         const bool isConstant = (spellType == ESM::Spell::ST_Ability);
-        for (const ESM::RefId& spellId : spells)
+        for (const ESM::Spell* spell : spells)
         {
-            const ESM::Spell* spell = store.get<ESM::Spell>().search(spellId);
-            if (!spell || spell->mData.mType != spellType)
+            if (spell->mData.mType != spellType)
                 continue;
-            const ESM::RefId id = spellId;
+            const ESM::RefId id = spell->mId;
             const std::string name = spell->mName;
             A11y::SubItem item;
             item.label = name;
@@ -639,7 +635,7 @@ namespace MWGui
 
         // Auto-calculated starting abilities, powers and spells, mirroring the
         // visual scroll area below the skills.
-        const std::vector<ESM::RefId> spells = computeStartingSpells();
+        const std::vector<const ESM::Spell*> spells = computeStartingSpells();
         appendSpellItems(items, spells, ESM::Spell::ST_Ability,
             std::string(winMgr->getGameSettingString("sTypeAbility", "Abilities")));
         appendSpellItems(
@@ -672,15 +668,14 @@ namespace MWGui
             addSkills(mMiscSkills, "sSkillClassMisc", "Misc Skills", coord1, coord2);
 
         // starting spells
-        const std::vector<ESM::RefId> spells = computeStartingSpells();
+        const std::vector<const ESM::Spell*> spells = computeStartingSpells();
 
         if (!mSkillWidgets.empty())
             addSeparator(coord1, coord2);
         addGroup(MWBase::Environment::get().getWindowManager()->getGameSettingString("sTypeAbility", "Abilities"),
             coord1, coord2);
-        for (auto& spellId : spells)
+        for (const ESM::Spell* spell : spells)
         {
-            const ESM::Spell* spell = MWBase::Environment::get().getESMStore()->get<ESM::Spell>().find(spellId);
             if (spell->mData.mType == ESM::Spell::ST_Ability)
                 addItem(spell, coord1, coord2);
         }
@@ -688,9 +683,8 @@ namespace MWGui
         addSeparator(coord1, coord2);
         addGroup(MWBase::Environment::get().getWindowManager()->getGameSettingString("sTypePower", "Powers"), coord1,
             coord2);
-        for (auto& spellId : spells)
+        for (const ESM::Spell* spell : spells)
         {
-            const ESM::Spell* spell = MWBase::Environment::get().getESMStore()->get<ESM::Spell>().find(spellId);
             if (spell->mData.mType == ESM::Spell::ST_Power)
                 addItem(spell, coord1, coord2);
         }
@@ -698,9 +692,8 @@ namespace MWGui
         addSeparator(coord1, coord2);
         addGroup(MWBase::Environment::get().getWindowManager()->getGameSettingString("sTypeSpell", "Spells"), coord1,
             coord2);
-        for (auto& spellId : spells)
+        for (const ESM::Spell* spell : spells)
         {
-            const ESM::Spell* spell = MWBase::Environment::get().getESMStore()->get<ESM::Spell>().find(spellId);
             if (spell->mData.mType == ESM::Spell::ST_Spell)
                 addItem(spell, coord1, coord2);
         }

@@ -77,6 +77,11 @@ namespace MWGui
         return mPlayer->getCurrentTime();
     }
 
+    void VideoWidget::commitFrame()
+    {
+        mPlayer->commitFrame();
+    }
+
     void VideoWidget::stop()
     {
         mPlayer->close();

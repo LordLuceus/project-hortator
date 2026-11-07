@@ -80,6 +80,7 @@ namespace Settings
         // settings.cfg on exit), never edited by hand in practice.
         SettingValue<bool> mAccessibilityTeleportWarned{ mIndex, "Game",
             "accessibility teleport warning acknowledged" };
+        SettingValue<bool> mTerrainObstructsFocus{ mIndex, "Game", "terrain obstructs focus" };
     };
 }
 

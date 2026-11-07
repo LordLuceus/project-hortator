@@ -70,7 +70,7 @@ namespace MWGui
                 widgets.mButton->setUserString("ToolTipLayout", "AttributeToolTip");
                 widgets.mButton->setUserString("Caption_AttributeName", attribute.mName);
                 widgets.mButton->setUserString("Caption_AttributeDescription", attribute.mDescription);
-                widgets.mButton->setUserString("ImageTexture_AttributeImage", attribute.mIcon);
+                widgets.mButton->setUserString("ImageTexture_AttributeImage", attribute.mIcon.getNormalized());
                 widgets.mButton->setCaption(attribute.mName);
                 widgets.mValue = hbox->createWidget<Gui::AutoSizedTextBox>("SandText", {}, MyGUI::Align::Default);
                 mAttributeWidgets.emplace(attribute.mId, widgets);
@@ -281,7 +281,7 @@ namespace MWGui
         mA11y.onFrame(dt);
     }
 
-    std::string LevelupDialog::attributeOptionText(ESM::Attribute::AttributeID id) const
+    std::string LevelupDialog::attributeOptionText(ESM::RefId id) const
     {
         MWWorld::Ptr player = MWBase::Environment::get().getWorld()->getPlayerPtr();
         const MWMechanics::CreatureStats& creatureStats = player.getClass().getCreatureStats(player);
@@ -350,7 +350,7 @@ namespace MWGui
             .activate = [this] { onOkButtonClicked(mOkButton); } });
     }
 
-    void LevelupDialog::onAttributeToggled(MyGUI::Widget* button, ESM::Attribute::AttributeID id)
+    void LevelupDialog::onAttributeToggled(MyGUI::Widget* button, ESM::RefId id)
     {
         // Mirror onAttributeClicked's decision so we can describe the outcome.
         // When already at the coin limit, picking a NEW attribute silently
@@ -359,7 +359,7 @@ namespace MWGui
         const bool wasChosen
             = std::find(mSpentAttributes.begin(), mSpentAttributes.end(), id) != mSpentAttributes.end();
         const bool atLimit = mSpentAttributes.size() == mCoinCount;
-        ESM::Attribute::AttributeID bumped{};
+        ESM::RefId bumped{};
         const bool willBump = !wasChosen && atLimit && mCoinCount > 0;
         if (willBump)
             bumped = mSpentAttributes[mCoinCount - 1];
@@ -410,7 +410,7 @@ namespace MWGui
 
     void LevelupDialog::onAttributeClicked(MyGUI::Widget* sender)
     {
-        auto attribute = *sender->getUserData<ESM::Attribute::AttributeID>();
+        auto attribute = *sender->getUserData<ESM::RefId>();
 
         auto found = std::find(mSpentAttributes.begin(), mSpentAttributes.end(), attribute);
         if (found != mSpentAttributes.end())

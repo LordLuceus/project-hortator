@@ -28,11 +28,9 @@
 namespace MWInput
 {
 
-    ActionManager::ActionManager(BindingsManager* bindingsManager, osg::ref_ptr<osgViewer::Viewer> viewer,
-        osg::ref_ptr<osgViewer::ScreenCaptureHandler> screenCaptureHandler)
+    ActionManager::ActionManager(BindingsManager* bindingsManager, std::function<void()> takeScreenshot)
         : mBindingsManager(bindingsManager)
-        , mViewer(std::move(viewer))
-        , mScreenCaptureHandler(std::move(screenCaptureHandler))
+        , mTakeScreenshot(std::move(takeScreenshot))
         , mTimeIdle(0.f)
     {
     }
@@ -172,8 +170,7 @@ namespace MWInput
         // Keep Shift + the configured screenshot key as the unmodified capture.
         if (!(SDL_GetModState() & KMOD_SHIFT) && MWAccessibility::requestSceneCapture())
             return;
-        mScreenCaptureHandler->setFramesToCapture(1);
-        mScreenCaptureHandler->captureNextFrame(*mViewer);
+        mTakeScreenshot();
     }
 
     void ActionManager::toggleMainMenu()

@@ -345,8 +345,7 @@ namespace MWGui
         std::vector<std::pair<ESM::RefId, std::string>> items; // class id, class name
         for (const ESM::Class& classInfo : store.get<ESM::Class>())
         {
-            bool playable = (classInfo.mData.mIsPlayable != 0);
-            if (!playable) // Only display playable classes
+            if (!classInfo.mData.mIsPlayable) // Only display playable classes
                 continue;
 
             if (store.get<ESM::Class>().isDynamic(classInfo.mId))
@@ -391,18 +390,21 @@ namespace MWGui
         mSpecializationName->setCaption(MyGUI::UString(specName));
         ToolTips::createSpecializationToolTip(mSpecializationName, specName, specialization);
 
-        mFavoriteAttribute[0]->setAttributeId(ESM::Attribute::indexToRefId(currentClass->mData.mAttribute[0]));
-        mFavoriteAttribute[1]->setAttributeId(ESM::Attribute::indexToRefId(currentClass->mData.mAttribute[1]));
+        mFavoriteAttribute[0]->setAttributeId(currentClass->mData.mAttribute[0]);
+        mFavoriteAttribute[1]->setAttributeId(currentClass->mData.mAttribute[1]);
         ToolTips::createAttributeToolTip(mFavoriteAttribute[0], mFavoriteAttribute[0]->getAttributeId());
         ToolTips::createAttributeToolTip(mFavoriteAttribute[1], mFavoriteAttribute[1]->getAttributeId());
 
-        for (size_t i = 0; i < currentClass->mData.mSkills.size(); ++i)
+        for (size_t i = 0; i < currentClass->mData.mMinorSkills.size(); ++i)
         {
-            ESM::RefId minor = ESM::Skill::indexToRefId(currentClass->mData.mSkills[i][0]);
-            ESM::RefId major = ESM::Skill::indexToRefId(currentClass->mData.mSkills[i][1]);
+            const ESM::RefId& minor = currentClass->mData.mMinorSkills[i];
             mMinorSkill[i]->setSkillId(minor);
-            mMajorSkill[i]->setSkillId(major);
             ToolTips::createSkillToolTip(mMinorSkill[i], minor);
+        }
+        for (size_t i = 0; i < currentClass->mData.mMajorSkills.size(); ++i)
+        {
+            const ESM::RefId& major = currentClass->mData.mMajorSkills[i];
+            mMajorSkill[i]->setSkillId(major);
             ToolTips::createSkillToolTip(mMajorSkill[i], major);
         }
 
@@ -447,9 +449,9 @@ namespace MWGui
 
         // Favourite attributes.
         std::string attrs;
-        for (int attr : currentClass->mData.mAttribute)
+        for (const ESM::RefId& attr : currentClass->mData.mAttribute)
         {
-            const ESM::Attribute* attribute = store.get<ESM::Attribute>().search(ESM::Attribute::indexToRefId(attr));
+            const ESM::Attribute* attribute = store.get<ESM::Attribute>().search(attr);
             if (!attribute)
                 continue;
             if (!attrs.empty())
@@ -460,16 +462,17 @@ namespace MWGui
             out += ". " + std::string(winMgr->getGameSettingString("sChooseClassMenu2", "Favorite Attributes"))
                 + " " + attrs;
 
-        // Major / minor skills. mSkills[i] is { minor, major }.
+        // Major / minor skills.
         std::string major, minor;
-        for (const auto& pair : currentClass->mData.mSkills)
+        for (const ESM::RefId& skillId : currentClass->mData.mMajorSkills)
         {
-            const ESM::Skill* minorSkill = store.get<ESM::Skill>().search(ESM::Skill::indexToRefId(pair[0]));
-            const ESM::Skill* majorSkill = store.get<ESM::Skill>().search(ESM::Skill::indexToRefId(pair[1]));
-            if (majorSkill)
-                major += (major.empty() ? "" : ", ") + majorSkill->mName;
-            if (minorSkill)
-                minor += (minor.empty() ? "" : ", ") + minorSkill->mName;
+            if (const ESM::Skill* skill = store.get<ESM::Skill>().search(skillId))
+                major += (major.empty() ? "" : ", ") + skill->mName;
+        }
+        for (const ESM::RefId& skillId : currentClass->mData.mMinorSkills)
+        {
+            if (const ESM::Skill* skill = store.get<ESM::Skill>().search(skillId))
+                minor += (minor.empty() ? "" : ", ") + skill->mName;
         }
         if (!major.empty())
             out += ". " + std::string(winMgr->getGameSettingString("sChooseClassMenu3", "Major Skills")) + ": "
@@ -498,9 +501,9 @@ namespace MWGui
         lines.push_back(intro);
 
         // Favourite attributes with their descriptions.
-        for (int attr : currentClass->mData.mAttribute)
+        for (const ESM::RefId& attr : currentClass->mData.mAttribute)
         {
-            const ESM::Attribute* attribute = store.get<ESM::Attribute>().search(ESM::Attribute::indexToRefId(attr));
+            const ESM::Attribute* attribute = store.get<ESM::Attribute>().search(attr);
             if (!attribute)
                 continue;
             std::string line = attribute->mName;
@@ -510,16 +513,16 @@ namespace MWGui
         }
 
         // Each skill with its description and governing attribute, matching the
-        // on-screen skill tooltip. mSkills[i] is { minor, major }.
+        // on-screen skill tooltip.
         const std::string majorLabel(winMgr->getGameSettingString("sSkillClassMajor", "Major Skill"));
         const std::string minorLabel(winMgr->getGameSettingString("sSkillClassMinor", "Minor Skill"));
-        auto addSkill = [&](int skillIndex, const std::string& kind) {
-            const ESM::Skill* skill = store.get<ESM::Skill>().search(ESM::Skill::indexToRefId(skillIndex));
+        auto addSkill = [&](const ESM::RefId& skillId, const std::string& kind) {
+            const ESM::Skill* skill = store.get<ESM::Skill>().search(skillId);
             if (!skill)
                 return;
             std::string line = skill->mName + " (" + kind + ")";
             const ESM::Attribute* governing
-                = store.get<ESM::Attribute>().search(ESM::Attribute::indexToRefId(skill->mData.mAttribute));
+                = store.get<ESM::Attribute>().search(skill->mData.mAttribute);
             if (governing)
                 line += ". " + std::string(winMgr->getGameSettingString("sGoverningAttribute", "Governing Attribute"))
                     + ": " + governing->mName;
@@ -527,10 +530,10 @@ namespace MWGui
                 line += ". " + skill->mDescription;
             lines.push_back(line);
         };
-        for (const auto& pair : currentClass->mData.mSkills)
-            addSkill(pair[1], majorLabel);
-        for (const auto& pair : currentClass->mData.mSkills)
-            addSkill(pair[0], minorLabel);
+        for (const ESM::RefId& skillId : currentClass->mData.mMajorSkills)
+            addSkill(skillId, majorLabel);
+        for (const ESM::RefId& skillId : currentClass->mData.mMinorSkills)
+            addSkill(skillId, minorLabel);
 
         return lines;
     }
@@ -607,9 +610,9 @@ namespace MWGui
         mControllerButtons.mA = "#{Interface:Select}";
     }
 
-    void InfoBoxDialog::setText(const std::string& str)
+    void InfoBoxDialog::setText(std::string_view str)
     {
-        mText->setCaption(str);
+        mText->setCaption(MyGUI::UString(str));
         mTextBox->setVisible(!str.empty());
         fitToText(mText);
         // Remember the prompt so we can speak it when the dialog opens.
@@ -1252,7 +1255,7 @@ namespace MWGui
             return lines;
         std::string line = s->mName;
         const ESM::Attribute* governing
-            = store.get<ESM::Attribute>().search(ESM::Attribute::indexToRefId(s->mData.mAttribute));
+            = store.get<ESM::Attribute>().search(s->mData.mAttribute);
         if (governing)
             line += ". " + std::string(winMgr->getGameSettingString("sGoverningAttribute", "Governing Attribute"))
                 + ": " + governing->mName;
@@ -1621,7 +1624,7 @@ namespace MWGui
                 std::string name = skill->mName;
                 std::string description = skill->mDescription;
                 const ESM::Attribute* governing
-                    = store.get<ESM::Attribute>().search(ESM::Attribute::indexToRefId(skill->mData.mAttribute));
+                    = store.get<ESM::Attribute>().search(skill->mData.mAttribute);
                 std::string governingName = governing ? governing->mName : std::string();
                 std::string governingLabel(winMgr->getGameSettingString("sGoverningAttribute", "Governing Attribute"));
                 mA11y.add({ .widget = widget,

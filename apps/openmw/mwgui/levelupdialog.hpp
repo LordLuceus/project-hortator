@@ -1,7 +1,7 @@
 #ifndef MWGUI_LEVELUPDIALOG_H
 #define MWGUI_LEVELUPDIALOG_H
 
-#include <components/esm/attr.hpp>
+#include <components/esm/refid.hpp>
 
 #include "windowbase.hpp"
 
@@ -36,10 +36,10 @@ namespace MWGui
         MyGUI::Widget* mCoinBox;
         MyGUI::ScrollView* mAssignWidget;
 
-        std::map<ESM::Attribute::AttributeID, Widgets> mAttributeWidgets;
+        std::map<ESM::RefId, Widgets> mAttributeWidgets;
         std::vector<MyGUI::ImageBox*> mCoins;
 
-        std::vector<ESM::Attribute::AttributeID> mSpentAttributes;
+        std::vector<ESM::RefId> mSpentAttributes;
 
         size_t mPerCol;
         unsigned int mCoinCount;
@@ -49,7 +49,7 @@ namespace MWGui
         // Screen-reader wrapper around onAttributeClicked: toggles the pick and
         // announces the outcome, including when a pick at the coin limit
         // displaces a previously-selected attribute.
-        void onAttributeToggled(MyGUI::Widget* button, ESM::Attribute::AttributeID id);
+        void onAttributeToggled(MyGUI::Widget* button, ESM::RefId id);
 
         void assignCoins();
         void resetCoins();
@@ -71,7 +71,7 @@ namespace MWGui
         void buildAccessibility();
         // Spoken summary of an attribute option, e.g.
         // "Strength: 40, +5 if chosen" or "Luck: 100, maxed".
-        std::string attributeOptionText(ESM::Attribute::AttributeID id) const;
+        std::string attributeOptionText(ESM::RefId id) const;
     };
 
 }

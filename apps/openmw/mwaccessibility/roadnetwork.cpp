@@ -114,11 +114,13 @@ namespace MWAccessibility
                     auto found = textureCache.find(key);
                     if (found == textureCache.end())
                     {
-                        const std::string* filename = textures.search(index - 1, plugin);
-                        const auto foyada = filename ? classifyFoyadaTexture(*filename) : FoyadaMaterial::None;
+                        const ESM::Path* filename = textures.search(index - 1, plugin);
+                        const auto foyada
+                            = filename ? classifyFoyadaTexture(filename->getOriginal()) : FoyadaMaterial::None;
                         // Exact material identity outranks generic road words in
                         // mod directory names (e.g. roads/tx_ma_lavaflow.dds).
-                        const Material material{ foyada == FoyadaMaterial::None && filename && isRoadTexture(*filename),
+                        const Material material{ foyada == FoyadaMaterial::None && filename
+                                && isRoadTexture(filename->getOriginal()),
                             foyada };
                         found = textureCache.emplace(key, material).first;
                     }

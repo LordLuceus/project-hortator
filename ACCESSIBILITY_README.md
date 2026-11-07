@@ -8,6 +8,11 @@ low-vision players can play Morrowind by ear.
 This is a **beta**. Things may be rough or incomplete. Please report problems —
 see **Reporting problems** at the bottom.
 
+This development build is based on **OpenMW 0.52.0 RC1** (upstream revision
+`4ff261bf7c`), not the final OpenMW 0.52 release. See the
+[upstream RC1 release notes](https://github.com/OpenMW/openmw/releases/tag/openmw-52-rc1)
+for engine changes and known issues.
+
 ### The other documents in this package
 
 - **`ACCESSIBILITY_KEYS.html`** — every keystroke, including the menus, journal,
@@ -120,6 +125,12 @@ that this is the **same** folder a normal OpenMW install uses: saves, settings a
 your config file are shared with it, not kept separately. If you already play
 OpenMW and want your existing progress left untouched, back up that folder before
 running this beta.
+
+**Upgrading from an earlier Hortator beta:** keep a backup of your existing saves
+before playing this build. OpenMW 0.52 RC1 can read older saves, but saves written
+by this build cannot be loaded by the previous Hortator beta. This includes
+quicksaves and autosaves. To go back, you need both the old build and a save made
+before the upgrade; restoring only the executable is not enough.
 
 Manual saves, quicksaves and autosaves announce "Saving..." once, including
 larger saves that display a progress screen. Fast saves retain their brief
@@ -732,30 +743,17 @@ The `.bsa` archives aren't ticked in the launcher. See **Manual setup** above.
 
 ---
 
-## Updating (patches between full releases)
+## Updating (full packages)
 
-Most updates fix or add accessibility features in the game engine itself. For
-those, instead of re-downloading this whole package, you may get a small **patch**
-zip — named something like `Project-Hortator-Patch-2026-06-13.zip` — that contains
-just `openmw.exe` (plus this readme and the changelog).
+Updates are supplied as **full packages**, not executable-only patches. The
+engine, launcher, other tools, libraries and resources must match. In particular,
+do not copy only `openmw.exe` from this build into an older installation.
 
-To apply a patch:
-
-1. Open the folder where you installed Project Hortator (the folder that contains
-   `openmw.exe` and this readme).
-2. Copy the `openmw.exe` from the patch zip into that folder, replacing
-   ("overwriting") the existing `openmw.exe`. Say yes when asked to replace it.
-3. That's it — launch the game as usual. Your settings and saves are untouched.
-
-Notes:
-
-- A patch only works **on top of** an existing install. If this is your first
-  time, you need the full package, not a patch.
-- Once in a while an update changes more than just the engine (for example a menu
-  layout, a new sound, or a new setting). When that happens you will be given a
-  full package again, not a patch — just unzip it fresh.
-- Not sure which you have? If the zip contains lots of files and folders, it's a
-  full release; if it contains essentially just `openmw.exe`, it's a patch.
+For a manual update, back up your saves and extract the full package into a new
+folder. Keep the previous installation until you are satisfied with the new one.
+Both installations use the same settings and saved-game folder unless you
+explicitly configure them otherwise. Read the save-compatibility warning under
+**Playing** before loading your character in the new build.
 
 ---
 

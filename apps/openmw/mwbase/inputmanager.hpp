@@ -8,6 +8,7 @@
 #include <SDL_gamecontroller.h>
 #include <SDL_scancode.h>
 #include <cstdint>
+#include <osg/Vec2f>
 
 namespace Loading
 {
@@ -27,6 +28,13 @@ namespace MyGUI
 
 namespace MWBase
 {
+    enum class CursorMode
+    {
+        Confined,
+        Free,
+        Locked,
+    };
+
     /// \brief Interface for input manager (implemented in MWInput)
     class InputManager
     {
@@ -47,6 +55,11 @@ namespace MWBase
         virtual void update(float dt, bool disableControls, bool disableEvents = false) = 0;
 
         virtual void changeInputMode(bool guiMode) = 0;
+
+        virtual void setCursorMode(CursorMode mode) = 0;
+        virtual CursorMode getCursorMode() const = 0;
+        virtual void setCursorPosition(const osg::Vec2f& position) = 0;
+        virtual osg::Vec2f getCursorPosition() const = 0;
 
         virtual void processChangedSettings(const std::set<std::pair<std::string, std::string>>& changed) = 0;
 

@@ -99,7 +99,7 @@ namespace MWAccessibility
                     const osg::Vec3f sample(bounds.xMin() + x * (bounds.xMax() - bounds.xMin()), bounds.center().y(),
                         bounds.zMin() + z * (bounds.zMax() - bounds.zMin()));
                     MWPhysics::RayCastingResult hit;
-                    world.castRenderingRay(hit, view.eye, sample, true, false, {});
+                    world.castRenderingRay(hit, view.eye, sample, true, false, /*ignoreTerrain=*/false, {});
                     if (hit.mHit && hit.mHitObject == target)
                         ++visible;
                     else if (hit.mHit)
@@ -233,7 +233,8 @@ namespace MWAccessibility
                     auto forward = shot.view.centre - shot.view.eye;
                     forward.normalize();
                     MWPhysics::RayCastingResult hit;
-                    world.castRenderingRay(hit, shot.view.eye, shot.view.eye + forward * 64.f, true, false, {});
+                    world.castRenderingRay(
+                        hit, shot.view.eye, shot.view.eye + forward * 64.f, true, false, /*ignoreTerrain=*/false, {});
                     nearWall |= hit.mHit;
                 }
                 if (nearWall && choose("CaptureNearWall", { text("Cancel"), text("CaptureAnyway") }, 0, 0) != 1)

@@ -1,7 +1,5 @@
 #include "mapwindow.hpp"
 
-#include <osg/Texture2D>
-
 #include <MyGUI_Button.h>
 #include <MyGUI_EditBox.h>
 #include <MyGUI_FactoryManager.h>
@@ -17,7 +15,6 @@
 
 #include <components/esm3/esmwriter.hpp>
 #include <components/esm3/globalmap.hpp>
-#include <components/myguiplatform/myguitexture.hpp>
 #include <components/settings/values.hpp>
 
 #include "../mwbase/environment.hpp"
@@ -202,7 +199,7 @@ namespace MWGui
 
     MWGui::LocalMapBase::MapEntry& LocalMapBase::addMapEntry()
     {
-        const int mapWidgetSize = Settings::map().mLocalMapWidgetSize;
+        const int mapWidgetSize = static_cast<int>(getWidgetSize());
         MyGUI::ImageBox* map = mLocalMap->createWidget<MyGUI::ImageBox>(
             "ImageBox", MyGUI::IntCoord(0, 0, mapWidgetSize, mapWidgetSize), MyGUI::Align::Top | MyGUI::Align::Left);
         map->setDepth(Local_MapLayer);
@@ -224,7 +221,7 @@ namespace MWGui
         mCompass = compass;
         mGrid = createRect({ 0, 0 }, cellDistance);
 
-        const int mapWidgetSize = Settings::map().mLocalMapWidgetSize;
+        const int mapWidgetSize = static_cast<int>(getWidgetSize());
         setCanvasSize(mLocalMap, mGrid, mapWidgetSize);
 
         mCompass->setDepth(Local_CompassLayer);
@@ -630,33 +627,26 @@ namespace MWGui
                     requestMapRender(&MWBase::Environment::get().getWorldModel()->getExterior(
                         ESM::ExteriorCellLocation(entry.mCellX, entry.mCellY, ESM::Cell::sDefaultWorldspaceId)));
 
-                osg::ref_ptr<osg::Texture2D> texture = mLocalMapRender->getMapTexture(entry.mCellX, entry.mCellY);
-                if (texture)
+                entry.mMapTexture = mLocalMapRender->makeMapGuiTexture(entry.mCellX, entry.mCellY);
+                if (*entry.mMapTexture)
                 {
-                    entry.mMapTexture = std::make_unique<MyGUIPlatform::OSGTexture>(texture);
-                    entry.mMapWidget->setRenderItemTexture(entry.mMapTexture.get());
+                    entry.mMapWidget->setRenderItemTexture(entry.mMapTexture->get());
                     // The widget is Y-down, the RTT image is Y-up, so this UV is inverted
                     entry.mMapWidget->getSubWidgetMain()->_setUVSet(MyGUI::FloatRect(0.f, 1.f, 1.f, 0.f));
                     needRedraw = true;
                 }
-                else
-                    entry.mMapTexture = std::make_unique<MyGUIPlatform::OSGTexture>(std::string(), nullptr);
             }
             if (!entry.mFogTexture && mFogOfWarToggled && mFogOfWarEnabled)
             {
-                osg::ref_ptr<osg::Texture2D> tex = mLocalMapRender->getFogOfWarTexture(entry.mCellX, entry.mCellY);
-                if (tex)
+                entry.mFogTexture = mLocalMapRender->makeFogOfWarGuiTexture(entry.mCellX, entry.mCellY);
+                if (*entry.mFogTexture)
                 {
-                    entry.mFogTexture = std::make_unique<MyGUIPlatform::OSGTexture>(tex);
-                    entry.mFogWidget->setRenderItemTexture(entry.mFogTexture.get());
+                    entry.mFogWidget->setRenderItemTexture(entry.mFogTexture->get());
                     // For inexplicable historical reasons the fog texture is Y-down so this UV is *not* inverted
                     entry.mFogWidget->getSubWidgetMain()->_setUVSet(MyGUI::FloatRect(0.f, 0.f, 1.f, 1.f));
                 }
                 else
-                {
                     entry.mFogWidget->setImageTexture("black");
-                    entry.mFogTexture = std::make_unique<MyGUIPlatform::OSGTexture>(std::string(), nullptr);
-                }
                 needRedraw = true;
                 // Newly uncovered chunk, make sure to draw door markers right away instead of waiting for a cell
                 // transition
@@ -792,7 +782,7 @@ namespace MWGui
 
     // ------------------------------------------------------------------------------------------
     MapWindow::MapWindow(CustomMarkerCollection& customMarkers, DragAndDrop* drag, MWRender::LocalMap* localMapRender,
-        SceneUtil::WorkQueue* workQueue)
+        const std::shared_ptr<SceneUtil::WorkQueue>& workQueue)
 #ifdef USE_OPENXR
         : WindowPinnableBase("openmw_map_window_vr.layout")
 #else
@@ -1009,16 +999,13 @@ namespace MWGui
             if (zoomIn && mGlobalMapZoom > 4.f)
             {
                 mGlobalMapZoom = currentGlobalZoom;
-                mLocalMapZoom = currentMinLocalMapZoom;
-                onWorldButtonClicked(nullptr);
-                updateLocalMap();
-                return; // the zoom in is too big
+                return;
             }
 
             if (zoomOut && mGlobalMapZoom < currentMinGlobalMapZoom)
             {
                 mGlobalMapZoom = currentGlobalZoom;
-                return; // the zoom out is too big, we have reach the borders of the widget
+                return;
             }
         }
         else
@@ -1029,19 +1016,13 @@ namespace MWGui
             if (zoomIn && mLocalMapZoom > 4.0f)
             {
                 mLocalMapZoom = currentLocalZoom;
-                return; // the zoom in is too big
+                return;
             }
 
             if (zoomOut && mLocalMapZoom < currentMinLocalMapZoom)
             {
                 mLocalMapZoom = currentLocalZoom;
-
-                float zoomRatio = 4.f / mGlobalMapZoom;
-                mGlobalMapZoom = 4.f;
-                onWorldButtonClicked(nullptr);
-
-                zoomOnCursor(zoomRatio);
-                return; // the zoom out is too big, we switch to the global map
+                return;
             }
 
             if (zoomOut)
@@ -1388,7 +1369,7 @@ namespace MWGui
     void MapWindow::cellExplored(int x, int y)
     {
         mGlobalMapRender->cleanupCameras();
-        mGlobalMapRender->exploreCell(x, y, mLocalMapRender->getMapTexture(x, y));
+        mGlobalMapRender->exploreCell(x, y, *mLocalMapRender);
     }
 
     void MapWindow::onFrame(float dt)
@@ -1586,12 +1567,11 @@ namespace MWGui
             // The generated unexplored map and explored map RTT images are Y-up so the UVs are inverted
             // The unexplored map isn't saved so we *could* consider generating it the "right" way
             // but mixing conventions for map images could make things confusing
-            mGlobalMapTexture = std::make_unique<MyGUIPlatform::OSGTexture>(mGlobalMapRender->getBaseTexture());
+            mGlobalMapTexture = mGlobalMapRender->makeBaseGuiTexture();
             mGlobalMapImage->setRenderItemTexture(mGlobalMapTexture.get());
             mGlobalMapImage->getSubWidgetMain()->_setUVSet(MyGUI::FloatRect(0.f, 1.f, 1.f, 0.f));
 
-            mGlobalMapOverlayTexture
-                = std::make_unique<MyGUIPlatform::OSGTexture>(mGlobalMapRender->getOverlayTexture());
+            mGlobalMapOverlayTexture = mGlobalMapRender->makeOverlayGuiTexture();
             mGlobalMapOverlay->setRenderItemTexture(mGlobalMapOverlayTexture.get());
             mGlobalMapOverlay->getSubWidgetMain()->_setUVSet(MyGUI::FloatRect(0.f, 1.f, 1.f, 0.f));
 

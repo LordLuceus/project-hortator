@@ -4,6 +4,18 @@ A running log of screen-reader accessibility features added to this OpenMW fork.
 Newest changes are listed first. (OpenMW's own engine changelog lives in
 `CHANGELOG.md`.)
 
+## 2026-11-07 — OpenMW 0.52 RC1 integration
+
+- **Updated engine base to OpenMW 0.52.0 RC1.** This is an integration build,
+  not the final OpenMW 0.52 release. The upstream engine changes include new
+  in-game shadow settings and fixes to gameplay, menus and sound.
+- **Keep pre-upgrade saves.** Earlier saves can be loaded, but saves written by
+  this build cannot be loaded by the previous Hortator beta. Back up your saves
+  before playing, including quicksaves and autosaves. Downgrading requires an
+  older save as well as the older installation.
+- **Use a complete installation.** The update needs matching tools, libraries
+  and resources; replacing only the engine executable is not supported.
+
 ## 2026-10-06
 
 - **Both Bloodmoon ending cutscenes now have spoken audio descriptions.**

@@ -226,7 +226,7 @@ using MWAccessibility::kPi;
     // rested and was reported as a mechanism operating.)
     bool isEditorMarker(const MWWorld::Ptr& ptr)
     {
-        return Misc::StringUtils::ciEndsWith(ptr.getClass().getModel(ptr), "editormarker.nif");
+        return Misc::StringUtils::ciEndsWith(ptr.getClass().getModel(ptr).value(), "editormarker.nif");
     }
 
     // How close (world units) another actor must be for its spellcast to be
@@ -2670,7 +2670,7 @@ namespace MWAccessibility
                     ? HitState::InRange
                     : HitState::OutOfRange;
             }
-            const int weaponType = slot->get<ESM::Weapon>()->mBase->mData.mType;
+            const ESM::RefId weaponType = slot->get<ESM::Weapon>()->mBase->mData.mType;
             const ESM::WeaponType::Class weaponClass = MWMechanics::getWeaponType(weaponType)->mWeaponClass;
             if (weaponClass == ESM::WeaponType::Ranged || weaponClass == ESM::WeaponType::Thrown)
                 return hasClearShot() ? HitState::InRange : HitState::OutOfRange;
@@ -4976,8 +4976,8 @@ namespace MWAccessibility
         // the neighbouring cells -- doors, NPCs, etc. just a short walk away.
         // In an interior getActiveCells() returns the single cell, so this is
         // a no-op there. The distance sort below orders results across cells.
-        std::vector<MWWorld::CellStore*> cells;
-        world->getActiveCells(cells);
+        const auto& activeCells = world->getActiveCells();
+        std::vector<MWWorld::CellStore*> cells(activeCells.begin(), activeCells.end());
         if (cells.empty())
         {
             if (MWWorld::CellStore* cell = player.getCell())

@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 
 #include <osg/Vec2f>
 
@@ -144,8 +145,9 @@ namespace MWGui
 
             MyGUI::ImageBox* mMapWidget;
             MyGUI::ImageBox* mFogWidget;
-            std::unique_ptr<MyGUI::ITexture> mMapTexture;
-            std::unique_ptr<MyGUI::ITexture> mFogTexture;
+            // nullopt until requested; nullptr if the renderer had no texture for this segment
+            std::optional<std::unique_ptr<MyGUI::ITexture>> mMapTexture;
+            std::optional<std::unique_ptr<MyGUI::ITexture>> mFogTexture;
             int mCellX;
             int mCellY;
         };
@@ -257,7 +259,7 @@ namespace MWGui
     {
     public:
         MapWindow(CustomMarkerCollection& customMarkers, DragAndDrop* drag, MWRender::LocalMap* localMapRender,
-            SceneUtil::WorkQueue* workQueue);
+            const std::shared_ptr<SceneUtil::WorkQueue>& workQueue);
         virtual ~MapWindow();
 
         void setCellName(const std::string& cellName);

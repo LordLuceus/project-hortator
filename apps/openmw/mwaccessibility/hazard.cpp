@@ -308,7 +308,7 @@ namespace MWAccessibility
 
             HazardObject object;
             object.mName = hazardDisplayName(
-                ptr.getClass().getName(ptr), ptr.getCellRef().getRefId().toString(), ptr.getClass().getModel(ptr));
+                ptr.getClass().getName(ptr), ptr.getCellRef().getRefId().toString(), ptr.getClass().getModel(ptr).value());
             object.mPos = ptr.getRefData().getPosition().asVec3();
             object.mDamagePerSecond = effect.mDamagePerSecond;
             object.mContact = effect.mContact;
