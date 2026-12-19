@@ -1,0 +1,4 @@
+/run_prebuild.sh text eol=lf
+/CI/*.sh text eol=lf
+/*.bat text eol=crlf
+/scripts/*.bat text eol=crlf

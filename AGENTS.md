@@ -8,24 +8,24 @@
 
 ## Local Windows Build
 
-From PowerShell at the repository root, reuse the existing `MSVC2022_64` build tree. The batch files hardcode this checkout and Visual Studio 2022 Build Tools paths.
+Reuse `MSVC2022_64`. For initial setup, run `bash run_prebuild.sh` in Git Bash from a checkout without spaces. The wrappers detect VS 2022 or accept `HORTATOR_VCVARS64` pointing to `vcvars64.bat`. In PowerShell, run
 
 ```powershell
 .\build_dev.bat
 .\MSVC2022_64\RelWithDebInfo\openmw.exe
 ```
 
-`build_dev.bat` builds only `openmw`. Run `.\reconfigure_dev.bat` before building to refresh the embedded Git revision with LTO disabled.
+`build_dev.bat` builds only the engine. Use `reconfigure_dev.bat` to refresh the revision and disable LTO, `build_openmw.bat` for Release, or `build_esmtool.bat` for esmtool.
 
 ## Project Hortator Scripts
 
 - Edit root `ACCESSIBILITY_*.md` sources. Run `.\scripts\build_docs.ps1 -Check` to generate and validate HTML using `scripts/a11y-html/`.
 - Under `scripts/`, use `check_doc_keys.ps1` to check documented shortcuts against handlers and `check_cutscene_descriptions.ps1` to verify resource registration.
-- Run `.\scripts\preflight_release.ps1` before packaging. `build_beta.bat` builds the engine and companion tools. `package_beta.bat` builds them, regenerates docs, smoke-tests the staged executable, and writes a dated ZIP to Documents. Reserve `build_patch.bat` for executable-only changes.
+- Run `.\scripts\preflight_release.ps1` first. `build_beta.bat` builds all tools. `package_beta.bat` builds and smoke-tests a full beta. Reserve `build_patch.bat` for engine-only changes. Both packages include Pandoc-generated docs. ZIPs go to Documents or `HORTATOR_PACKAGE_DIR`. Move existing same-day archives before retrying.
 
 ## Separate Ninja Build for Tests
 
-Install dependencies via [CONTRIBUTING.md](CONTRIBUTING.md), then enable and build both test suites.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for dependencies.
 
 ```sh
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DBUILD_COMPONENTS_TESTS=ON -DBUILD_OPENMW_TESTS=ON

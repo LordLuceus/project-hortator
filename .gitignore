@@ -94,14 +94,8 @@ Thumbs.db
 ## local agent + tooling artifacts (not for upstream)
 .letta
 agent-docs/
-build_dev.bat
-build_beta.bat
-build_openmw.bat
-reconfigure_dev.bat
-run_prebuild.sh
-build_patch.bat
-package_beta.bat
-build_esmtool.bat
+/Project-Hortator-Beta-*.zip
+/Project-Hortator-Patch-*.zip
 # Accessibility docs: the Markdown files are the source of truth; the HTML that
 # ships in release packages is generated from them by scripts/build_docs.ps1 at
 # package time. Tracking the HTML too would just let it drift out of sync.
