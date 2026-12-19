@@ -8,9 +8,9 @@ low-vision players can play Morrowind by ear.
 This is a **beta**. Things may be rough or incomplete. Please report problems —
 see **Reporting problems** at the bottom.
 
-This development build is based on **OpenMW 0.52.0 RC1** (upstream revision
-`4ff261bf7c`), not the final OpenMW 0.52 release. See the
-[upstream RC1 release notes](https://github.com/OpenMW/openmw/releases/tag/openmw-52-rc1)
+This development build is based on **OpenMW 0.52.0 RC4** (upstream revision
+`f5641620fc`). See the
+[upstream RC4 release notes](https://github.com/OpenMW/openmw/releases/tag/openmw-52-rc4)
 for engine changes and known issues.
 
 ### The other documents in this package
@@ -127,8 +127,8 @@ OpenMW and want your existing progress left untouched, back up that folder befor
 running this beta.
 
 **Upgrading from an earlier Hortator beta:** keep a backup of your existing saves
-before playing this build. OpenMW 0.52 RC1 can read older saves, but saves written
-by this build cannot be loaded by the previous Hortator beta. This includes
+before playing this build. OpenMW 0.52 can read older saves, but saves written
+by this build cannot be loaded by pre-0.52 Hortator builds. This includes
 quicksaves and autosaves. To go back, you need both the old build and a save made
 before the upgrade; restoring only the executable is not enough.
 

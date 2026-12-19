@@ -65,7 +65,7 @@ add_openmw_dir (mwscript
     )
 
 add_openmw_dir (mwlua
-    objectcache luamanagerimp object objectlists userdataserializer luaevents engineevents objectvariant loadscripts contentbindings
+    dynamicrecords objectcache luamanagerimp object objectlists userdataserializer luaevents engineevents objectvariant loadscripts contentbindings
     context menuscripts globalscripts localscripts playerscripts luabindings objectbindings cellbindings coremwscriptbindings
     mwscriptbindings camerabindings vfsbindings uibindings soundbindings inputbindings nearbybindings dialoguebindings
     postprocessingbindings stats recordstore debugbindings accessibilitybindings corebindings worldbindings worker landbindings magicbindings factionbindings

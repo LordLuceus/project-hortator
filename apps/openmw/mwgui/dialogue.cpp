@@ -506,7 +506,7 @@ namespace MWGui
         }
     }
 
-    void DialogueWindow::onSelectListItem(const std::string& topic, int /*id*/)
+    void DialogueWindow::onSelectListItem(const std::string& topic)
     {
         MWBase::DialogueManager* dialogueManager = MWBase::Environment::get().getDialogueManager();
 
@@ -1135,7 +1135,7 @@ namespace MWGui
                 mA11y.add({ .widget = nullptr,
                     .label = name,
                     .value = std::move(value),
-                    .activate = [this, name, i] { onSelectListItem(name, static_cast<int>(i)); } });
+                    .activate = [this, name] { onSelectListItem(name); } });
             }
         }
 
@@ -1341,7 +1341,7 @@ namespace MWGui
             else if (mControllerFocus == mTopicsList->getItemCount())
                 onGoodbyeActivated();
             else
-                onSelectListItem(mTopicsList->getItemNameAt(mControllerFocus), static_cast<int>(mControllerFocus));
+                onSelectListItem(mTopicsList->getItemNameAt(mControllerFocus));
             MWBase::Environment::get().getWindowManager()->playSound(ESM::RefId::stringRefId("Menu Click"));
         }
         else if (arg.button == SDL_CONTROLLER_BUTTON_B && mChoices.empty())

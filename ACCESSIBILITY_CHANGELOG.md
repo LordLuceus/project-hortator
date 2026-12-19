@@ -4,6 +4,14 @@ A running log of screen-reader accessibility features added to this OpenMW fork.
 Newest changes are listed first. (OpenMW's own engine changelog lives in
 `CHANGELOG.md`.)
 
+## 2026-12-19 — OpenMW 0.52 RC4 integration
+
+- Updated the engine to OpenMW 0.52.0 RC4. Use the full package so the
+  engine, tools, scripts and resources match.
+- Updated screen reader controls for dialogue topics, journal entries and
+  spellmaking to follow the new list controls. Spell effect descriptions
+  now use the same effect ID as the selected button.
+
 ## 2026-11-07 — OpenMW 0.52 RC1 integration
 
 - **Updated engine base to OpenMW 0.52.0 RC1.** This is an integration build,

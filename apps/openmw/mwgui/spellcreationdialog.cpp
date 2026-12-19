@@ -8,6 +8,7 @@
 #include <MyGUI_InputManager.h>
 #include <MyGUI_ScrollBar.h>
 
+#include <components/debug/debuglog.hpp>
 #include <components/misc/resourcehelpers.hpp>
 #include <components/resource/resourcesystem.hpp>
 #include <components/settings/values.hpp>
@@ -1080,6 +1081,11 @@ namespace MWGui
                     = (mType == Spellmaking) ? ESM::MagicEffect::AllowSpellmaking : ESM::MagicEffect::AllowEnchanting;
                 if (!(effect->mData.mFlags & requiredFlags))
                     continue;
+                if (effect->mName.empty())
+                {
+                    Log(Debug::Warning) << "Cannot render nameless magic effect " << effect->mId;
+                    continue;
+                }
 
                 if (std::find(knownEffects.begin(), knownEffects.end(), effect) == knownEffects.end())
                     knownEffects.push_back(effect);
@@ -1090,22 +1096,18 @@ namespace MWGui
 
         mAvailableEffectsList->clear();
 
-        int i = 0;
         for (const auto effect : knownEffects)
-        {
             mAvailableEffectsList->addItem(effect->mName);
-            mButtonMapping[i] = effect->mId;
-            ++i;
-        }
         mAvailableEffectsList->adjustSize();
         mAvailableEffectsList->scrollToTop();
 
         mAvailableButtons.clear();
-        for (const auto effect : knownEffects)
+        for (size_t i = 0; i < knownEffects.size(); ++i)
         {
-            MyGUI::Button* w = mAvailableEffectsList->getItemWidget(effect->mName);
+            const ESM::MagicEffect* effect = knownEffects[i];
+            MyGUI::Button* w = mAvailableEffectsList->getItemWidgetAt(i);
             mAvailableButtons.emplace_back(w);
-
+            w->setUserData(effect->mId);
             ToolTips::createMagicEffectToolTip(w, effect->mId);
         }
 
@@ -1172,8 +1174,7 @@ namespace MWGui
             return;
         }
 
-        int buttonId = *sender->getUserData<int>();
-        mSelectedKnownEffectId = mButtonMapping[buttonId];
+        mSelectedKnownEffectId = *sender->getUserData<ESM::RefId>();
 
         const ESM::MagicEffect* effect
             = MWBase::Environment::get().getESMStore()->get<ESM::MagicEffect>().find(mSelectedKnownEffectId);
@@ -1332,11 +1333,9 @@ namespace MWGui
         // path a mouse click would (add the effect, possibly opening a skill /
         // attribute picker).
         const std::string available{ winMgr->getGameSettingString("sMagicEffects", "Magic Effects") };
-        for (size_t i = 0; i < mAvailableButtons.size(); ++i)
+        for (MyGUI::Button* button : mAvailableButtons)
         {
-            MyGUI::Button* button = mAvailableButtons[i];
-            auto found = mButtonMapping.find(static_cast<int>(i));
-            const ESM::RefId effectId = (found != mButtonMapping.end()) ? found->second : ESM::RefId();
+            const ESM::RefId effectId = *button->getUserData<ESM::RefId>();
             mA11y.add({ .widget = button,
                 .label = std::string(button->getCaption()),
                 .section = available,
