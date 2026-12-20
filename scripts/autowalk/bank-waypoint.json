@@ -1,0 +1,8 @@
+{
+  "cell": "Old Ebonheart, Briricca Private Bank",
+  "start": [3195.55, 2908.97, 15105],
+  "kind": "point",
+  "target": [2758.44, 3026.64, 15105],
+  "tolerance": 64,
+  "timeout": 25
+}

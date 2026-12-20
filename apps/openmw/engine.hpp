@@ -38,6 +38,11 @@ namespace Compiler
     class Context;
 }
 
+namespace MWAccessibility
+{
+    class AutoWalkTest;
+}
+
 namespace MWLua
 {
     class LuaManager;
@@ -145,6 +150,7 @@ namespace OMW
         std::unique_ptr<MWDialogue::Journal> mJournal;
         std::unique_ptr<MWInput::InputManager> mInputManager;
         std::unique_ptr<MWState::StateManager> mStateManager;
+        std::unique_ptr<MWAccessibility::AutoWalkTest> mAutoWalkTest;
         std::unique_ptr<MWLua::LuaManager> mLuaManager;
         // Outlives mLuaWorker, which reports into it from its own thread
         std::unique_ptr<Misc::FrameStats> mFrameStats;

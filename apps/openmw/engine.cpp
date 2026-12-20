@@ -67,6 +67,7 @@
 #include <components/settings/shadermanager.hpp>
 #include <components/settings/values.hpp>
 
+#include "mwaccessibility/autowalktest.hpp"
 #include "mwaccessibility/scanner.hpp"
 #include "mwaccessibility/scenecapture.hpp"
 #include "mwinput/inputmanagerimp.hpp"
@@ -479,6 +480,8 @@ bool OMW::Engine::frame(unsigned frameNumber, float frametime)
         // frame, and so any auto-walk cancel triggered by movement
         // keys this frame is applied before mechanics runs.
         MWAccessibility::Scanner::instance().onFrame(frametime);
+        if (mAutoWalkTest)
+            mAutoWalkTest->update(frametime);
 
         // update game state
         {
@@ -649,7 +652,8 @@ OMW::Engine::Engine(Files::ConfigurationManager& configurationManager)
 
     // Bring up the screen-reader / TTS backend as early as possible so anything
     // emitted before the main loop (loading messages, errors, etc) can be spoken.
-    Accessibility::AccessibilityManager::instance().init();
+    if (!MWAccessibility::AutoWalkTest::requested())
+        Accessibility::AccessibilityManager::instance().init();
 }
 
 OMW::Engine::~Engine()
@@ -1263,6 +1267,14 @@ void OMW::Engine::go()
 
     if (stats.is_open())
         Resource::collectStatistics(*mViewer);
+
+    // Route tests may reposition the player. Never run one in a saved game.
+    if (MWAccessibility::AutoWalkTest::requested())
+    {
+        if (!mSkipMenu || mNewGame || mCellName.empty() || !mSaveGameFile.empty() || !mStartupScript.empty())
+            throw std::runtime_error("Autowalk tests require a fresh --skip-menu --start session");
+        mAutoWalkTest = std::make_unique<MWAccessibility::AutoWalkTest>(mCfgMgr.getUserDataPath(), mCellName);
+    }
 
     // Start the game
     if (!mSaveGameFile.empty())

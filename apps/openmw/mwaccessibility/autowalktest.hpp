@@ -1,0 +1,48 @@
+#ifndef OPENMW_MWACCESSIBILITY_AUTOWALKTEST_H
+#define OPENMW_MWACCESSIBILITY_AUTOWALKTEST_H
+
+#include <filesystem>
+#include <fstream>
+#include <string>
+
+#include <osg/Vec3f>
+
+#include <components/esm3/refnum.hpp>
+
+namespace MWAccessibility
+{
+    // One fresh game per route. See scripts/test_autowalk.py.
+    class AutoWalkTest
+    {
+    public:
+        static bool requested();
+        AutoWalkTest(const std::filesystem::path& directory, const std::string& cell);
+        void update(float dt);
+
+    private:
+        enum class Stage
+        {
+            Loading,
+            Settling,
+            Walking,
+            Finished
+        };
+
+        void finish(const char* result);
+
+        std::ofstream mTrace;
+        std::ofstream mResult;
+        osg::Vec3f mStart;
+        osg::Vec3f mTarget;
+        std::string mKind;
+        std::string mRecord;
+        ESM::RefNum mRef;
+        float mTolerance;
+        float mTimeout;
+        float mElapsed = 0;
+        float mNextSample = 0;
+        Stage mStage = Stage::Loading;
+    };
+}
+
+#endif

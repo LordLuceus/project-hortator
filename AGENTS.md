@@ -42,6 +42,16 @@ Add Google Test regressions under `apps/components_tests/`, `apps/openmw_tests/`
 
 Run `./build/components-tests` and `./build/openmw-tests`. To isolate one suite, use `./build/components-tests --gtest_filter="CompressedBSAFileTest.*"`. For editor tests, enable `BUILD_OPENCS_TESTS`, build and run `openmw-cs-tests`.
 
+### In-game autowalk tests
+
+For autowalk and navigation changes, use the [route harness](scripts/autowalk/README.md) to reproduce the issue and check the fix in OpenMW. Rebuild with `.\build_dev.bat` after engine changes. To test another route, copy and edit a JSON example in `scripts/autowalk/`. Route edits need no rebuild.
+
+```powershell
+python scripts/test_autowalk.py scripts/autowalk/balmora-guild.json
+```
+
+The Balmora example uses Morrowind. The MW-5 regression in `bank-exit.json` requires Tamriel Rebuilt. The runner uses isolated profiles and suppresses audio and speech. On Windows, add `--visible` to watch. Check the printed run directory for `summary.json` and each profile's `trace.csv` and `openmw.log`. A pass requires arrival, the target-specific distance check and a clean engine exit.
+
 ## Commits and Merge Requests
 
 Use short, imperative subjects such as `Add watchdog unit tests`. Keep each GitLab merge request focused on one fix or feature. Link the issue with `Closes #123` or `Related to #123`.

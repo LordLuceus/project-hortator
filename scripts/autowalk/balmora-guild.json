@@ -1,0 +1,7 @@
+{
+  "cell": "Balmora, Guild of Mages",
+  "start": [-253.5, 8.22, 5],
+  "kind": "door",
+  "record": "in_hlaalu_loaddoor_01",
+  "target": [-512, -384, 128]
+}

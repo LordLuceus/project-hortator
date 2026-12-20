@@ -49,10 +49,9 @@ namespace MWAccessibility
 {
     ProximityCue::ProximityCue() = default;
 
-    ProximityCue::~ProximityCue()
-    {
-        stop();
-    }
+    // Scanner::clear stops playback during game cleanup. The scanner singleton
+    // outlives the engine, so even an idle cue cannot query the sound manager here.
+    ProximityCue::~ProximityCue() = default;
 
     void ProximityCue::setTarget(const MWWorld::Ptr& target)
     {

@@ -9,6 +9,7 @@ You can help by triaging the issues list. Check for unconfirmed bugs and try to 
 Other non-coding options include:
 
 - [Testing OpenMW](https://wiki.openmw.org/index.php?title=Testing)
+- [Testing Project Hortator autowalk routes in-game](scripts/autowalk/README.md)
 - [Testing Morrowind Mods](https://wiki.openmw.org/index.php?title=Mod_Testing_Guidelines)
 - [Researching Morrowind's formulas](https://wiki.openmw.org/index.php?title=Research)
 

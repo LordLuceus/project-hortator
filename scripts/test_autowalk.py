@@ -1,0 +1,118 @@
+#!/usr/bin/env python3
+"""Run JSON autowalk routes in separate, disposable OpenMW profiles."""
+
+import argparse
+import json
+import math
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+
+ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_ENGINE = ROOT / "MSVC2022_64" / "RelWithDebInfo" / "openmw.exe"
+
+
+def number(value):
+    return type(value) in (int, float) and math.isfinite(value)
+
+
+def read_route(path):
+    route = json.loads(path.read_text(encoding="utf-8-sig"))
+    required = {"cell", "start", "kind", "target"}
+    if not isinstance(route, dict) or not required <= route.keys():
+        raise ValueError(f"{path}: expected cell, start, kind and target")
+    extra = route.keys() - required - {"timeout", "record", "tolerance"}
+    if extra:
+        raise ValueError(f"{path}: unknown fields {sorted(extra)}")
+    if not isinstance(route["cell"], str) or not route["cell"].strip() or "\0" in route["cell"]:
+        raise ValueError(f"{path}: expected a named start cell")
+    if route["kind"] not in ("door", "object", "point"):
+        raise ValueError(f"{path}: kind must be door, object or point")
+    if "record" in route and (route["kind"] == "point" or not isinstance(route["record"], str)
+                              or not route["record"].strip()):
+        raise ValueError(f"{path}: record must be a nonempty door or object ID")
+    for key in ("start", "target"):
+        xyz = route[key]
+        if not isinstance(xyz, list) or len(xyz) != 3 or not all(number(v) and abs(v) <= 1e8 for v in xyz):
+            raise ValueError(f"{path}: {key} must be [x, y, z] in world units")
+    for key, limit in (("timeout", 3600), ("tolerance", 8192)):
+        if key in route and not (number(route[key]) and 0 < route[key] <= limit):
+            raise ValueError(f"{path}: {key} must be positive and at most {limit}")
+    return route
+
+
+def run_route(engine, profile, route, visible):
+    profile.mkdir()
+    (profile / "route.json").write_text(json.dumps(route, indent=2), encoding="utf-8")
+    (profile / "openmw.cfg").write_text("", encoding="utf-8")
+    (profile / "settings.cfg").write_text(
+        "[Video]\nwindow mode = 2\nresolution x = 800\nresolution y = 600\nframerate limit = 60\n",
+        encoding="utf-8",
+    )
+    command = [engine, "--config", profile, "--user-data", profile, "--no-sound", "--no-grab",
+               "--skip-menu", "--start", route["cell"]]
+    startup = None
+    if os.name == "nt" and not visible:
+        startup = subprocess.STARTUPINFO()
+        startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+        startup.wShowWindow = subprocess.SW_HIDE
+    try:
+        with (profile / "process.log").open("wb") as output:
+            process = subprocess.run(
+                command, cwd=engine.parent, env={**os.environ, "OPENMW_AUTOWALK_TEST": "1"},
+                startupinfo=startup, stdout=output, stderr=subprocess.STDOUT,
+                timeout=90 + 2 * route.get("timeout", 60),
+            )
+    except subprocess.TimeoutExpired:
+        return "process-timeout", None, None
+    result = profile / "result.txt"
+    status, seconds = "missing-result", None
+    if result.is_file() and (profile / "trace.csv").is_file():
+        fields = result.read_text(encoding="utf-8").split()
+        try:
+            status, elapsed = fields
+            seconds = float(elapsed)
+            if not math.isfinite(seconds) or seconds < 0:
+                raise ValueError
+        except ValueError:
+            status, seconds = "invalid-result", None
+    return status, seconds, process.returncode
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("routes", nargs="+", type=Path, help="one JSON file per route")
+    parser.add_argument("--engine", type=Path, default=DEFAULT_ENGINE)
+    parser.add_argument("--output", type=Path, default=ROOT / "build-autowalk")
+    parser.add_argument("--visible", action="store_true", help="show the game window on Windows")
+    parser.add_argument("--repeat", type=int, default=1)
+    args = parser.parse_args()
+    engine = args.engine.resolve()
+    if not engine.is_file() or args.repeat < 1:
+        parser.error("supply an existing --engine and a positive --repeat count")
+    try:
+        routes = [(path, read_route(path)) for path in args.routes]
+    except (OSError, ValueError, OverflowError) as error:
+        parser.error(str(error))
+
+    args.output.mkdir(parents=True, exist_ok=True)
+    root = Path(tempfile.mkdtemp(prefix="run-", dir=args.output.resolve()))
+    print(f"Results in {root}", flush=True)
+    results = []
+    for path, route in routes:
+        for attempt in range(1, args.repeat + 1):
+            profile = root / f"{len(results) + 1:03}-{path.stem}"
+            status, seconds, code = run_route(engine, profile, route, args.visible)
+            results.append(dict(route=str(path), attempt=attempt, profile=profile.name,
+                                status=status, seconds=seconds, engine_exit=code))
+            (root / "summary.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
+            duration = "" if seconds is None else f" ({seconds:.2f}s)"
+            failure = f" ENGINE FAILED (exit {code})" if code else ""
+            print(f"{profile.name} {status}{duration}{failure}", flush=True)
+    return int(any(row["status"] != "pass" or row["engine_exit"] != 0 for row in results))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
