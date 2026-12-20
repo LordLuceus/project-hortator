@@ -51,6 +51,8 @@ The log's `rawEnd` can be a point on the mesh, far from that placement.
   Dialogue must open before the overall timeout. The Accius and Marlena routes start at the bank
   entrance and test conversation across the counter. The Renee route requires a running jump
   over the counter followed by a walk downstairs and successful dialogue.
+- **toggle** checks a scripted Bar Door from a stationary position. The scanner must read it as closed,
+  activate it, observe it open, activate it again and observe it closed before the timeout.
 - **activate** attempts scanner activation from the settled start without walking. It selects a reference
   like `object`. For NPCs the dialogue window must open within `timeout`. For other targets the scanner
   must dispatch activation, even if a lock prevents opening. Set `expect` to `blocked` to require a

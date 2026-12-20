@@ -120,7 +120,10 @@ or try again from another position.
 If you hear “Something is in the way” when pressing Space or using a lockpick
 or probe on a locked-on target, check the height the scanner reports. A nearby
 target may be on another floor or behind a wall or closed door. You can still
-talk to people across a counter when their upper body is visible.
+talk to people across a counter when their upper body is visible. The scanner
+also checks for exposed edges you can reach without moving. When you select a
+scripted Bar Door, it reports whether the door is open, closed, opening or
+closing. After you activate it, listen for the final state.
 
 Your forward, back, left or right movement keys cancel auto-walk. Jumping,
 sneaking and turning do not, and neither does Space (so you can walk to a door

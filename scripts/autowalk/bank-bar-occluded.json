@@ -1,0 +1,8 @@
+{
+  "cell": "Old Ebonheart, Briricca Private Bank",
+  "start": [3170, 2909, 15105],
+  "kind": "activate",
+  "record": "T_Imp_FurnR_BarDoor_01",
+  "target": [3006.5, 3034.16, 15169.14],
+  "expect": "blocked"
+}

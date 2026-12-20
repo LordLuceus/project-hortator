@@ -40,7 +40,8 @@ namespace MWAccessibility
         if (route["cell"].as<std::string>() != cell || !std::isfinite(mStart.length2())
             || !std::isfinite(mTarget.length2()) || !(mTimeout > 0 && mTimeout <= 3600)
             || !(mTolerance > 0 && mTolerance <= 8192)
-            || (mKind != "point" && mKind != "door" && mKind != "object" && mKind != "activate" && mKind != "talk")
+            || (mKind != "point" && mKind != "door" && mKind != "object" && mKind != "activate" && mKind != "talk"
+                && mKind != "toggle")
             || (mKind == "point" && !mRecord.empty()))
             throw std::runtime_error("Invalid autowalk route");
 
@@ -92,6 +93,22 @@ namespace MWAccessibility
         }
 
         const osg::Vec3f pos = player.getRefData().getPosition().asVec3();
+        if (mStage == Stage::Opening || mStage == Stage::Closing)
+        {
+            const auto target = env.getWorldModel()->getPtr(mRef);
+            const auto state = Scanner::scriptedDoorState(target);
+            if (mElapsed >= mTimeout)
+                return finish(mStage == Stage::Opening ? "not-opened" : "not-closed");
+            if (mStage == Stage::Closing && state == Scanner::ScriptedDoorState::Closed)
+                return finish("pass");
+            if (mStage == Stage::Opening && state == Scanner::ScriptedDoorState::Open)
+            {
+                if (Scanner::instance().activateObject(target) != Scanner::ActivationResult::Dispatched)
+                    return finish("close-failed");
+                mStage = Stage::Closing;
+            }
+            return;
+        }
         if (mStage == Stage::Settling)
         {
             if (mElapsed < 3.f)
@@ -127,8 +144,10 @@ namespace MWAccessibility
                     return finish("ambiguous-target");
                 if (target.isEmpty())
                     return finish("missing-target");
-                if (mKind == "activate")
+                if (mKind == "activate" || mKind == "toggle")
                 {
+                    if (mKind == "toggle" && Scanner::scriptedDoorState(target) != Scanner::ScriptedDoorState::Closed)
+                        return finish("not-initially-closed");
                     mTrace << mElapsed << ',' << pos.x() << ',' << pos.y() << ',' << pos.z() << ",0,0" << std::endl;
                     const auto result = Scanner::instance().activateObject(target);
                     if (result == Scanner::ActivationResult::Unhandled)
@@ -137,6 +156,12 @@ namespace MWAccessibility
                         return finish("blocked");
                     if (result == Scanner::ActivationResult::TooFar)
                         return finish("out-of-reach");
+                    if (mKind == "toggle")
+                    {
+                        mRef = target.getCellRef().getRefNum();
+                        mStage = Stage::Opening;
+                        return;
+                    }
                     if (!target.getClass().isNpc())
                         return finish("pass");
                     mStage = Stage::WaitingForDialogue;

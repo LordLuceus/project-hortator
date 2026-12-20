@@ -28,8 +28,8 @@ def read_route(path):
         raise ValueError(f"{path}: unknown fields {sorted(extra)}")
     if not isinstance(route["cell"], str) or not route["cell"].strip() or "\0" in route["cell"]:
         raise ValueError(f"{path}: expected a named start cell")
-    if route["kind"] not in ("door", "object", "point", "activate", "talk"):
-        raise ValueError(f"{path}: kind must be door, object, point, activate or talk")
+    if route["kind"] not in ("door", "object", "point", "activate", "talk", "toggle"):
+        raise ValueError(f"{path}: kind must be door, object, point, activate, talk or toggle")
     refusal = "blocked" if route["kind"] == "activate" else "unreachable"
     if route.get("expect", "pass") not in ("pass", refusal):
         raise ValueError(f"{path}: expect must be pass or {refusal}")

@@ -173,6 +173,16 @@ namespace MWAccessibility
         };
         ActivationResult activateObject(const MWWorld::Ptr& target);
 
+        enum class ScriptedDoorState
+        {
+            Unknown,
+            Closed,
+            Opening,
+            Open,
+            Closing
+        };
+        static ScriptedDoorState scriptedDoorState(const MWWorld::Ptr& target);
+
         /// The world object the screen-reader player currently has selected for
         /// the accessible console's click-to-target flow: the locked-on target
         /// if one is held, otherwise the current scanner cursor selection. A
@@ -779,6 +789,7 @@ namespace MWAccessibility
         // variables nor the world have moved, the mechanism truly ignored the
         // player and we can say so immediately rather than after a long wait.
         MWWorld::Ptr mActivationTarget;
+        ScriptedDoorState mDoorBefore = ScriptedDoorState::Unknown;
         std::vector<int> mActivationLocalsBefore;
         // In-game time (seconds) at the last watch tick, used to spot a rest,
         // wait or travel mid-watch. Those run every ambient script in the cell,

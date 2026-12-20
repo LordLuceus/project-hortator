@@ -777,12 +777,22 @@ using MWAccessibility::kPi;
     std::string doorStateLabel(const MWWorld::Ptr& ptr)
     {
         if (ptr.getType() != ESM::Door::sRecordId)
-            return {};
+        {
+            using State = MWAccessibility::Scanner::ScriptedDoorState;
+            switch (MWAccessibility::Scanner::scriptedDoorState(ptr))
+            {
+                case State::Closed: return "#{Interface:ScannerDoorClosed}";
+                case State::Opening: return "#{Interface:ScannerDoorOpening}";
+                case State::Open: return "#{Interface:ScannerDoorOpen}";
+                case State::Closing: return "#{Interface:ScannerDoorClosing}";
+                default: return {};
+            }
+        }
         const float doorRot
             = ptr.getRefData().getPosition().rot[2] - ptr.getCellRef().getPosition().rot[2];
         const bool closed
             = ptr.getClass().getDoorState(ptr) == MWWorld::DoorState::Idle && doorRot == 0.0f;
-        return closed ? "closed" : "open";
+        return closed ? "#{Interface:ScannerDoorClosed}" : "#{Interface:ScannerDoorOpen}";
     }
 
     // Spoken lock / trap state for a container or door, matching EXACTLY what the
@@ -941,6 +951,25 @@ namespace MWAccessibility
 {
     Scanner::Scanner() = default;
     Scanner::~Scanner() = default;
+
+    Scanner::ScriptedDoorState Scanner::scriptedDoorState(const MWWorld::Ptr& target)
+    {
+        // The stock BarDoor script rotates an activator about its local X axis.
+        // Open changes only when the swing finishes. On marks a swing in progress.
+        if (target.isEmpty() || !target.getClass().isActivator() || !target.getRefData().isEnabled())
+            return ScriptedDoorState::Unknown;
+        const auto script = target.getClass().getScript(target);
+        static const auto barDoor = ESM::RefId::stringRefId("BarDoor");
+        if (script != barDoor)
+            return ScriptedDoorState::Unknown;
+        auto& locals = target.getRefData().getLocals();
+        if (!locals.hasVar(script, "open") || !locals.hasVar(script, "on"))
+            return ScriptedDoorState::Unknown;
+        const bool open = locals.getIntVar(script, "open") != 0;
+        if (locals.getIntVar(script, "on") != 0)
+            return open ? ScriptedDoorState::Closing : ScriptedDoorState::Opening;
+        return open ? ScriptedDoorState::Open : ScriptedDoorState::Closed;
+    }
 
     Scanner& Scanner::instance()
     {
@@ -3179,6 +3208,31 @@ namespace MWAccessibility
         upper.z() += 0.3f * (bounds.zMax() - bounds.zMin());
         if (clear(bounds.center()) || clear(upper) || clear(nearestBoundsPointImpl(from, bounds)))
             return ActivationReach::Clear;
+
+        // A frame can hide the centre of a wide or horizontal handle. Try its
+        // exposed edges from within the player's stance. Unlike the centre
+        // check, an empty corner of the bounding box is never proof of reach.
+        if (!target.getClass().isActor())
+        {
+            const auto centre = bounds.center();
+            osg::Vec3f side(centre.y() - from.y(), from.x() - centre.x(), 0.f);
+            side.normalize();
+            const auto half = world->getHalfExtents(player);
+            side *= 0.85f * std::min(half.x(), half.y());
+            for (const float offset : { 0.f, -1.f, 1.f })
+            {
+                const auto eye = from + side * offset;
+                if (offset != 0.f && physics->castRay(from, eye, { player }, {}, mask).mHit)
+                    continue;
+                for (unsigned i = 0; i < 8; ++i)
+                {
+                    const auto point = centre + (bounds.corner(i) - centre) * 0.85f;
+                    const auto hit = physics->castRay(eye, point, { player }, {}, mask);
+                    if (hit.mHit && hit.mHitObject == target && (hit.mHitPos - feet).length() <= reach)
+                        return ActivationReach::Clear;
+                }
+            }
+        }
         return ActivationReach::Blocked;
     }
 
@@ -3283,7 +3337,8 @@ namespace MWAccessibility
             && !isEditorMarker(target);
         if (mechanism)
         {
-            mActivationSnapshot = snapshotCell(player);
+            mDoorBefore = scriptedDoorState(target);
+            mActivationSnapshot = mDoorBefore == ScriptedDoorState::Unknown ? snapshotCell(player) : CellSnapshot{};
             mWatchingActivation = true;
             mActivationReported = false;
             mActivationWatchName = objectDisplayName(target);
@@ -3971,7 +4026,17 @@ namespace MWAccessibility
         // reported promptly, while a slow one (the Dagoth Ur crank takes about
         // six seconds of turning) is still caught before the window closes.
         // Stop at the first reported change so one pull isn't narrated twice.
-        if (!mActivationReported && reportCellChanges(mActivationSnapshot))
+        if (mDoorBefore != ScriptedDoorState::Unknown)
+        {
+            const auto now = scriptedDoorState(mActivationTarget);
+            if (now != mDoorBefore && (now == ScriptedDoorState::Open || now == ScriptedDoorState::Closed))
+            {
+                speak(mActivationWatchName + ", " + doorStateLabel(mActivationTarget) + ".");
+                mActivationReported = true;
+                mActivationWatchTimer = 0.f;
+            }
+        }
+        else if (!mActivationReported && reportCellChanges(mActivationSnapshot))
             mActivationReported = true;
 
         // Decide "it did nothing" as soon as we can PROVE it, instead of always
