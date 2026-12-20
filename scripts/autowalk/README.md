@@ -8,7 +8,7 @@ python scripts/test_autowalk.py scripts/autowalk/balmora-guild.json
 python scripts/test_autowalk.py --visible --repeat 2 scripts/autowalk/bank-exit.json
 ```
 
-The Balmora example uses Morrowind content. The bank routes require Tamriel Rebuilt.
+The Balmora example uses Morrowind content. The bank and Ebon Tower dungeon routes require Tamriel Rebuilt.
 Pass multiple files to run them in order. To run every example in PowerShell, use
 
 ```powershell

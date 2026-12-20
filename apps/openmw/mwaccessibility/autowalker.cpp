@@ -2838,8 +2838,12 @@ namespace MWAccessibility
         MWMechanics::PathFinder::UpdateFlags updateFlags
             = MWMechanics::PathFinder::UpdateFlag_RemoveLoops
             | MWMechanics::PathFinder::UpdateFlag_ShortenIfAlmostStraight;
-        mPathFinder.update(playerPos, kWaypointTolerance, kArrivalDistance,
-            updateFlags, bounds, flags);
+        // A conversation spot was checked from its actual position. On stairs
+        // the usual 48-unit tolerance can end the path before we can see the
+        // NPC. The reach check above still lets us stop as soon as we can talk.
+        constexpr float conversationTolerance = 8.f;
+        mPathFinder.update(playerPos, kWaypointTolerance,
+            mConversationApproach ? conversationTolerance : kArrivalDistance, updateFlags, bounds, flags);
 
         // The pathfinder reports the path is complete but the tight arrival
         // check above did not fire. This happens in two distinct cases:
