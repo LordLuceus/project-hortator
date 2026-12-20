@@ -22,6 +22,7 @@ file(GLOB UNITTEST_SRC_FILES
     mwaccessibility/spokenformat.cpp
     mwaccessibility/itembucket.cpp
     mwaccessibility/booktext.cpp
+    mwaccessibility/walktarget.cpp
     mwaccessibility/verticalshaft.cpp
     mwaccessibility/markremap.cpp
     mwaccessibility/hazard.cpp

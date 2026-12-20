@@ -1,4 +1,5 @@
 #include "autowalker.hpp"
+#include "walktarget.hpp"
 
 #include <cmath>
 #include <cstdio>
@@ -1231,7 +1232,10 @@ namespace MWAccessibility
         // Ptr, so both keep the plain position.
         osg::Vec3f rawEnd = targetPosition();
         if (mHasPtrTarget && !mTarget.isEmpty() && !mTarget.getClass().isActor())
-            rawEnd = Scanner::nearestBoundsPoint(start, mTarget);
+        {
+            const osg::Vec3f probe = walkBoundsProbe(start, rawEnd, mTarget.getClass().isDoor());
+            rawEnd = Scanner::nearestBoundsPoint(probe, mTarget);
+        }
 
         // Assume a normal (navmesh / straight) route until proven otherwise; only
         // an adopted pathgrid fallback below sets this, which in turn suppresses
