@@ -23,13 +23,15 @@ def read_route(path):
     required = {"cell", "start", "kind", "target"}
     if not isinstance(route, dict) or not required <= route.keys():
         raise ValueError(f"{path}: expected cell, start, kind and target")
-    extra = route.keys() - required - {"timeout", "record", "tolerance"}
+    extra = route.keys() - required - {"timeout", "record", "tolerance", "expect"}
     if extra:
         raise ValueError(f"{path}: unknown fields {sorted(extra)}")
     if not isinstance(route["cell"], str) or not route["cell"].strip() or "\0" in route["cell"]:
         raise ValueError(f"{path}: expected a named start cell")
     if route["kind"] not in ("door", "object", "point"):
         raise ValueError(f"{path}: kind must be door, object or point")
+    if route.get("expect", "pass") not in ("pass", "unreachable"):
+        raise ValueError(f"{path}: expect must be pass or unreachable")
     if "record" in route and (route["kind"] == "point" or not isinstance(route["record"], str)
                               or not route["record"].strip()):
         raise ValueError(f"{path}: record must be a nonempty door or object ID")
@@ -105,13 +107,16 @@ def main():
         for attempt in range(1, args.repeat + 1):
             profile = root / f"{len(results) + 1:03}-{path.stem}"
             status, seconds, code = run_route(engine, profile, route, args.visible)
+            expected = route.get("expect", "pass")
             results.append(dict(route=str(path), attempt=attempt, profile=profile.name,
-                                status=status, seconds=seconds, engine_exit=code))
+                                status=status, expected=expected, seconds=seconds, engine_exit=code))
             (root / "summary.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
             duration = "" if seconds is None else f" ({seconds:.2f}s)"
             failure = f" ENGINE FAILED (exit {code})" if code else ""
+            if status != expected:
+                failure += f" EXPECTED {expected}"
             print(f"{profile.name} {status}{duration}{failure}", flush=True)
-    return int(any(row["status"] != "pass" or row["engine_exit"] != 0 for row in results))
+    return int(any(row["status"] != row["expected"] or row["engine_exit"] != 0 for row in results))
 
 
 if __name__ == "__main__":

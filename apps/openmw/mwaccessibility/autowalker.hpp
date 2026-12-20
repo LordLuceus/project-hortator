@@ -75,6 +75,8 @@ namespace MWAccessibility
         /// done, start the next" from "the player pressed a movement key" or
         /// "we got stuck". Latched on arrival and cleared by the next start().
         bool arrived() const { return mArrivedCleanly; }
+        /// True only when the last walk was rejected before movement by the route check.
+        bool unreachable() const { return mUnreachable; }
 
         /// Suppress the spoken "Arrived at X." for the current walk.
         ///
@@ -93,7 +95,7 @@ namespace MWAccessibility
             Blocked, // a door is ahead we must NOT open (locked / trapped / teleport) -- stop the walk
         };
 
-        bool rebuildPath();
+        bool rebuildPath(bool initial = false);
         // Is the navmesh usable for routing from the player's CURRENT position?
         //
         // The navmesh is built ASYNCHRONOUSLY on worker threads. On entering a
@@ -220,6 +222,7 @@ namespace MWAccessibility
         // Latched true when a walk ends by arriving; cleared on the next start().
         // Lets a chaining caller distinguish "leg finished" from "stopped".
         bool mArrivedCleanly = false;
+        bool mUnreachable = false;
         // Suppresses the spoken arrival for the current walk (see
         // setSilentArrival). Cleared on the next start() so it can never leak
         // into an ordinary walk the player asked for.

@@ -1,4 +1,5 @@
 #include "autowalker.hpp"
+#include "walkreachability.hpp"
 #include "walktarget.hpp"
 
 #include <cmath>
@@ -18,7 +19,6 @@
 #include <components/detournavigator/stats.hpp>
 #include <components/esm/util.hpp>
 #include <components/esm3/loadcell.hpp>
-#include <components/esm3/loaddoor.hpp>
 #include <components/esm3/loadmgef.hpp>
 #include <components/esm3/loadskil.hpp>
 
@@ -41,7 +41,6 @@
 #include "../mwworld/cellstore.hpp"
 #include "../mwworld/class.hpp"
 #include "../mwworld/esmstore.hpp"
-#include "../mwworld/doorstate.hpp"
 #include "../mwworld/player.hpp"
 #include "../mwworld/ptr.hpp"
 #include "../mwworld/refdata.hpp"
@@ -559,6 +558,7 @@ namespace MWAccessibility
         // clearing it there wiped the very flag arrival had just set -- a
         // chained road walk then saw "did not arrive" and stopped after one leg.
         mArrivedCleanly = false;
+        mUnreachable = false;
         mSilentArrival = false;
         mTargetName = std::string(target.getClass().getName(target));
         mActive = true;
@@ -577,7 +577,7 @@ namespace MWAccessibility
             mNavMeshWaitTime = 0.0f;
             return true;
         }
-        if (!rebuildPath())
+        if (!rebuildPath(/*initial=*/true))
         {
             cancel();
             return false;
@@ -593,6 +593,7 @@ namespace MWAccessibility
         mExactArrival = exactArrival;
         // See the Ptr overload: cleared at start, not in resetProgress().
         mArrivedCleanly = false;
+        mUnreachable = false;
         mSilentArrival = false;
         mTargetName = name;
         mActive = true;
@@ -609,7 +610,7 @@ namespace MWAccessibility
             mNavMeshWaitTime = 0.0f;
             return true;
         }
-        if (!rebuildPath())
+        if (!rebuildPath(/*initial=*/true))
         {
             cancel();
             return false;
@@ -785,7 +786,7 @@ namespace MWAccessibility
             return DoorProbe::None;
 
         MWWorld::Ptr door = res.mHitObject;
-        if (door.getType() != ESM::Door::sRecordId)
+        if (!isClosedWalkDoor(door))
             return DoorProbe::None;
 
         // The door we're WALKING TO is never a blocker -- it's the destination.
@@ -799,30 +800,11 @@ namespace MWAccessibility
         if (mHasPtrTarget && !mTarget.isEmpty() && door == mTarget)
             return DoorProbe::None;
 
-        // Already open / opening? Then it isn't what's blocking us -- don't
-        // toggle it shut, and don't treat it as an obstacle. A closed idle door
-        // has its current rotation equal to its authored (cellref) rotation; any
-        // divergence means it's swung open. (Checked BEFORE the lock/trap gates:
-        // an already-open door isn't in our way regardless of its flags.)
-        if (door.getClass().getDoorState(door) != MWWorld::DoorState::Idle)
-            return DoorProbe::None;
         // Don't re-activate the door we just opened: getDoorState still reports
         // Idle on the frame we request the swing, so a second probe would toggle
         // it straight back shut.
         if (!mLastOpenedDoor.isEmpty() && mLastOpenedDoorTimer > 0.0f && door == mLastOpenedDoor)
             return DoorProbe::None;
-        const float doorRot
-            = door.getRefData().getPosition().rot[2] - door.getCellRef().getPosition().rot[2];
-        // Use a TOLERANCE, not an exact comparison. A door nudged fractionally
-        // off its authored angle -- by an NPC brushing it, by physics settling,
-        // or by a previous failed attempt -- is still solidly across the doorway,
-        // but an exact `!= 0` test classified it as "open and idle: not our
-        // blocker" and silently refused to open it. ~1.7 degrees: far below any
-        // real swing, far above float noise.
-        constexpr float kDoorAjarTolerance = 0.03f; // radians
-        if (std::abs(doorRot) > kDoorAjarTolerance)
-            return DoorProbe::None; // genuinely open and idle: not our blocker
-
         const std::string doorName = std::string(door.getClass().getName(door));
         const std::string spoken = doorName.empty() ? std::string("the door") : doorName;
 
@@ -1210,7 +1192,7 @@ namespace MWAccessibility
         return DetourNavigator::findNearestNavMeshPosition(*navigator, bounds, pos, halfExtents, flags).has_value();
     }
 
-    bool AutoWalker::rebuildPath()
+    bool AutoWalker::rebuildPath(bool initial)
     {
         MWBase::World* world = MWBase::Environment::get().getWorld();
         MWWorld::Ptr player = world->getPlayerPtr();
@@ -1348,6 +1330,20 @@ namespace MWAccessibility
         const float navShortfall = navPathOk && !mPathFinder.getPath().empty()
             ? horizShortfall(mPathFinder.getPath().back())
             : std::numeric_limits<float>::max();
+
+        // A complete path can still depend on a door we cannot open or an
+        // authored connection too narrow for the player. Preserve existing
+        // fallbacks for partial paths and targets far off the navigation mesh.
+        if (initial && snappedOk && !mPathFinder.getPath().empty() && player.isInCell()
+            && player.getCell()->getCell() && !player.getCell()->getCell()->isExterior()
+            && !world->isFlying(player) && !world->isSwimming(player)
+            && (mPathFinder.getPath().back() - end).length() < 1.f
+            && (rawEnd - end).length() < kVerticalGapNotable && (start - rawEnd).length() > kArrivalDistance
+            && isWalkRouteBlocked(*world, player, mTarget, bounds, flags, mPathFinder.getPath()))
+        {
+            mUnreachable = true;
+            return false;
+        }
 
         // PATHGRID FALLBACK: when the navmesh route falls well short, try to reach
         // the target via the cell's hand-authored pathgrid instead. Built with
@@ -1665,7 +1661,7 @@ namespace MWAccessibility
             {
                 mAwaitingNavMesh = false;
                 mNavMeshWaitTime = 0.0f;
-                if (!rebuildPath())
+                if (!rebuildPath(/*initial=*/true))
                 {
                     speakQueued("Cannot reach " + mTargetName + ".");
                     cancel();
@@ -1682,7 +1678,7 @@ namespace MWAccessibility
                 // they did previously.
                 mAwaitingNavMesh = false;
                 mNavMeshWaitTime = 0.0f;
-                if (!rebuildPath())
+                if (!rebuildPath(/*initial=*/true))
                 {
                     speakQueued("Cannot reach " + mTargetName + ".");
                     cancel();

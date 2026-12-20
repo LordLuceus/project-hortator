@@ -8,8 +8,8 @@ python scripts/test_autowalk.py scripts/autowalk/balmora-guild.json
 python scripts/test_autowalk.py --visible --repeat 2 scripts/autowalk/bank-exit.json
 ```
 
-The Balmora example uses Morrowind content. The three bank routes require Tamriel Rebuilt.
-Pass multiple files to run them in order. To run all four in PowerShell, use
+The Balmora example uses Morrowind content. The bank routes require Tamriel Rebuilt.
+Pass multiple files to run them in order. To run every example in PowerShell, use
 
 ```powershell
 $routes = (Get-ChildItem scripts/autowalk/*.json).FullName
@@ -47,6 +47,9 @@ The log's `rawEnd` can be a point on the mesh, far from that placement.
   Arrival must put the player within the scanner's activation range. The runner does not activate the target.
 - **point** walks to exact waypoint coordinates. Omit `record`. Arrival must also fall within
   `tolerance` (default 64 units) in three dimensions. Tolerance checks the outcome without changing steering.
+- **expect** defaults to `pass`. Set it to `unreachable` for routes the walker should reject before moving.
+  A missing reference, failed path build, later stall or timeout will still fail that test.
+  The `bank-entrance-*.json` routes check both reachable and blocked NPCs from the same starting position.
 - **timeout** limits walking time in gameplay seconds (default 60, maximum 3600). A separate wall-clock
   limit of 90 seconds plus twice the timeout covers startup, menus, hangs and shutdown.
 
@@ -61,12 +64,12 @@ and arrival. Scanner key handling, prior quest state, dialogue and travel throug
 The runner prints the run directory under `build-autowalk/` (override with `--output PATH`).
 It leaves each profile there for inspection. Old run directories can be removed when no longer needed.
 
-- `summary.json` contains each route's status, elapsed walking seconds and engine exit code.
+- `summary.json` contains each route's expected and actual status, elapsed walking seconds and engine exit code.
 - Each profile contains the submitted `route.json`, `result.txt`, `openmw.log`, `process.log` and
   `trace.csv` with position, activity and arrival samples roughly every half second and at completion.
 - `missing-target` or `ambiguous-target` means the selector needs adjustment. `stopped` means the walk
   ended without arrival. `out-of-reach` or `outside-tolerance` means the independent arrival check failed.
   `timeout` is a walk deadline. `process-timeout` means the game did not exit within the wall-clock limit.
 
-Exit code 0 requires every route to pass and every engine process to exit cleanly. A failed run returns 1.
+Exit code 0 requires every route to match its expected result and every engine process to exit cleanly. A failed run returns 1.
 Invalid arguments or route files return 2 before any game starts.

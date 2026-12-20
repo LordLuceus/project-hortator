@@ -91,7 +91,7 @@ namespace MWAccessibility
             if (mKind == "point")
             {
                 if (!walker.start(mTarget, "Test waypoint", /*exactArrival=*/true))
-                    return finish("start-failed");
+                    return finish(walker.unreachable() ? "unreachable" : "start-failed");
             }
             else
             {
@@ -117,7 +117,7 @@ namespace MWAccessibility
                     return finish("missing-target");
                 mRef = target.getCellRef().getRefNum();
                 if (!walker.start(target))
-                    return finish("start-failed");
+                    return finish(walker.unreachable() ? "unreachable" : "start-failed");
             }
             mStage = Stage::Walking;
         }
@@ -133,7 +133,7 @@ namespace MWAccessibility
         if (walker.isActive())
             return;
         if (!walker.arrived())
-            return finish("stopped");
+            return finish(walker.unreachable() ? "unreachable" : "stopped");
         if (mKind == "point")
             return finish((pos - mTarget).length() <= mTolerance ? "pass" : "outside-tolerance");
 

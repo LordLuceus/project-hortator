@@ -508,9 +508,16 @@ long cross-country routes — on a short walk you may reach the hazard before
 anything is said, so silence is not a promise that the way is clear. It opens
 only safe doors: a **locked** or **trapped** door is never forced, so auto-walk
 can never spring a trap on you. Passing such a door — a locked house as you
-cross a town, say — doesn't interrupt the walk. But if one genuinely stands
-across your route, you'll come up against it and auto-walk stops and tells you
-which it is. Unlock or disarm it and walk on.
+cross a town, say — doesn't interrupt the walk.
+
+Indoors, you may hear **"Cannot reach"** before you take a step. Auto-walk
+checks for locked or trapped doors and gaps too narrow to steer through.
+If it finds a blockage, it checks for another way through before refusing
+the walk. You can still select a locked door itself, walk up to it, and
+unlock or disarm it before trying your original target again.
+
+Some obstacles only become apparent along the way. If you reach a locked or
+trapped door that blocks your path, auto-walk can stop there and tell you why.
 
 A **door leading to another area** is never opened for you either, so you can't
 be teleported somewhere you didn't choose. Such a door is solid, so if one stands

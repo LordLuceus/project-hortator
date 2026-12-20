@@ -1,6 +1,8 @@
 #include <gtest/gtest.h>
 
+#include "apps/openmw/mwaccessibility/walkreachability.hpp"
 #include "apps/openmw/mwaccessibility/walktarget.hpp"
+#include "apps/openmw/mwphysics/raycasting.hpp"
 
 namespace
 {
@@ -23,5 +25,52 @@ namespace
     {
         const osg::Vec3f player(12.f, 34.f, 56.f);
         EXPECT_EQ(walkBoundsProbe(player, osg::Vec3f(0.f, 0.f, -100.f), false), player);
+    }
+
+    // A level link along the Y axis, with solid sides at the given distances.
+    class Passage : public MWPhysics::RayCastingInterface
+    {
+    public:
+        Passage(float left, float right)
+            : mLeft(left)
+            , mRight(right)
+        {
+        }
+
+        MWPhysics::RayCastingResult castRay(const osg::Vec3f& from, const osg::Vec3f& to,
+            const std::vector<MWWorld::ConstPtr>&, const std::vector<MWWorld::Ptr>&, int mask, int) const override
+        {
+            EXPECT_EQ(mask, MWPhysics::CollisionType_World);
+            const float dx = to.x() - from.x();
+            const float side = dx < 0 ? -mLeft : mRight;
+            return { std::abs(dx) >= std::abs(side), from + osg::Vec3f(side, 0, 0), {}, {} };
+        }
+
+        MWPhysics::RayCastingResult castSphere(
+            const osg::Vec3f&, const osg::Vec3f&, float radius, int mask, int) const override
+        {
+            EXPECT_EQ(mask, MWPhysics::CollisionType_World);
+            return { mLeft < radius || mRight < radius, {}, {}, {} };
+        }
+
+        bool getLineOfSight(const MWWorld::ConstPtr&, const MWWorld::ConstPtr&) const override { return true; }
+
+    private:
+        float mLeft;
+        float mRight;
+    };
+
+    TEST(AutoWalkTarget, BankCounterAllowsACentreRayButTooLittleSteeringRoom)
+    {
+        const Passage counter(29.9f, 29.9f);
+        EXPECT_TRUE(isWalkPassageTooNarrow(counter, {}, { 0, 285, 0 }, 29.28f));
+        EXPECT_FALSE(isWalkPassageTooNarrow(counter, {}, { 0, 285, 0 }, 22.f));
+    }
+
+    TEST(AutoWalkTarget, OneSidedObstaclesAndStairsAreInconclusive)
+    {
+        EXPECT_FALSE(isWalkPassageTooNarrow(Passage(10, 100), {}, { 0, 285, 0 }, 29.28f));
+        EXPECT_FALSE(isWalkPassageTooNarrow(Passage(10, 56), {}, { 0, 285, 0 }, 29.28f));
+        EXPECT_FALSE(isWalkPassageTooNarrow(Passage(20, 20), {}, { 0, 285, 256 }, 29.28f));
     }
 }
