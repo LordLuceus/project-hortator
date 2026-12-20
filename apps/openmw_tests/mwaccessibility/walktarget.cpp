@@ -98,6 +98,18 @@ namespace
         }
     };
 
+    TEST(AutoWalkTarget, JumpRunUpAllowsLongitudinalErrorButRequiresAlignment)
+    {
+        WalkBlockage passage{ WalkBlockage::Type::Narrow, {}, { 0, -1, 0 } };
+        EXPECT_TRUE(isInJumpRunUp(passage, { 10, 134, -5 }));
+        EXPECT_FALSE(isInJumpRunUp(passage, { 24, 110, 0 }));
+        EXPECT_FALSE(isInJumpRunUp(passage, { 0, 110, -128 }));
+        EXPECT_FALSE(isInJumpRunUp(passage, { 0, 70, 0 }));
+        EXPECT_FALSE(isInJumpRunUp(passage, { 0, -110, 0 }));
+        passage.mDirection = { 1, 0, 0 };
+        EXPECT_TRUE(isInJumpRunUp(passage, { -110, 0, 0 }));
+    }
+
     TEST(AutoWalkTarget, OnlyJumpLowPassagesWithFootingAndHeadroom)
     {
         JumpPassage physics;

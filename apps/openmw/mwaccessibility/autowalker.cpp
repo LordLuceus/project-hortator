@@ -1755,10 +1755,12 @@ namespace MWAccessibility
             }
             if (mJumpTime > 3.f)
                 return stop();
-            if ((pos - mPathFinder.getPath().back()).length() < 14.f)
+            // The navmesh point is a guide for the run-up. Allow some leeway along
+            // the approach while keeping the player in the checked jump corridor.
+            if (mPathFinder.getPath().size() == 1 && distance < 32.f && isInJumpRunUp(mBlockage, pos)
+                && world->isOnGround(player))
             {
-                if (!world->isOnGround(player)
-                    || !canJumpPassage(*world->getRayCasting(), mBlockage, world->getHalfExtents(player)))
+                if (!canJumpPassage(*world->getRayCasting(), mBlockage, world->getHalfExtents(player)))
                     return stop();
                 mJumpStarted = true;
                 mJumpTime = 0.f;
@@ -1802,7 +1804,9 @@ namespace MWAccessibility
         controls->mPitchChange = 0.f;
         controls->mMovement = std::abs(turn) < 0.15f ? 1.f : 0.f;
         controls->mSideMovement = 0.f;
-        controls->mRun = mJumpStarted;
+        // Keep the player's normal run setting until the jump requires a sprint.
+        if (mJumpStarted)
+            controls->mRun = true;
         controls->mJump = mJumpStarted && remaining <= 76.f && remaining > 30.f
             && pos.z() < mBlockage.mCentre.z() + 8.f && world->isOnGround(player);
         controls->mChanged = true;

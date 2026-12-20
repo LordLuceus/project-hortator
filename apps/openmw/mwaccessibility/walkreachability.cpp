@@ -65,6 +65,15 @@ namespace MWAccessibility
         return false;
     }
 
+    bool isInJumpRunUp(const WalkBlockage& passage, const osg::Vec3f& position)
+    {
+        const auto delta = passage.mCentre - position;
+        const auto& dir = passage.mDirection;
+        const float remaining = delta * dir;
+        const float lateral = delta.x() * dir.y() - delta.y() * dir.x();
+        return remaining >= 90.f && remaining <= 145.f && std::abs(lateral) <= 16.f && std::abs(delta.z()) <= 12.f;
+    }
+
     bool canJumpPassage(const MWPhysics::RayCastingInterface& physics, const WalkBlockage& passage,
         const osg::Vec3f& halfExtents)
     {

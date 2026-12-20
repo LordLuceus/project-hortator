@@ -39,6 +39,8 @@ namespace MWAccessibility
     bool isWalkPassageTooNarrow(const MWPhysics::RayCastingInterface& physics, const osg::Vec3f& a,
         const osg::Vec3f& b, float playerRadius, osg::Vec3f* passageCentre = nullptr);
 
+    bool isInJumpRunUp(const WalkBlockage& passage, const osg::Vec3f& position);
+
     bool canJumpPassage(const MWPhysics::RayCastingInterface& physics, const WalkBlockage& passage,
         const osg::Vec3f& halfExtents);
 
