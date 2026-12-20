@@ -27,7 +27,7 @@ namespace MWAccessibility
     }
 
     bool isWalkPassageTooNarrow(const MWPhysics::RayCastingInterface& physics, const osg::Vec3f& a,
-        const osg::Vec3f& b, float playerRadius)
+        const osg::Vec3f& b, float playerRadius, osg::Vec3f* passageCentre)
     {
         // Allow two units of steering error on each side. The bank counter
         // leaves about 0.6 units per side even on a perfectly centred approach.
@@ -56,13 +56,57 @@ namespace MWAccessibility
                 continue;
             const auto width = (right.mHitPos - left.mHitPos).length();
             if (width < diameter)
+            {
+                if (passageCentre)
+                    *passageCentre = (left.mHitPos + right.mHitPos) * 0.5f - up;
                 return true;
+            }
         }
         return false;
     }
 
+    bool canJumpPassage(const MWPhysics::RayCastingInterface& physics, const WalkBlockage& passage,
+        const osg::Vec3f& halfExtents)
+    {
+        if (passage.mType != WalkBlockage::Type::Narrow)
+            return false;
+        const float radius = std::max(halfExtents.x(), halfExtents.y());
+        const auto& centre = passage.mCentre;
+        const auto& dir = passage.mDirection;
+        const auto mask = MWPhysics::CollisionType_World | MWPhysics::CollisionType_Door
+            | MWPhysics::CollisionType_HeightMap;
+        // Require level footing before and after the obstacle. Never infer that
+        // a gap in a railing is a safe jump across a stairwell or drop.
+        for (float distance : { -100.f, -70.f, 90.f, 120.f, 150.f })
+        {
+            const auto feet = centre + dir * distance;
+            const auto floor = physics.castRay(feet + osg::Vec3f(0, 0, 24), feet - osg::Vec3f(0, 0, 24), mask);
+            if (!floor.mHit || std::abs(floor.mHitPos.z() - feet.z()) > 12.f || floor.mHitNormal.z() < 0.8f)
+                return false;
+        }
+        // Even a failed jump must have a surface beneath it.
+        for (float distance : { -45.f, -15.f, 15.f, 45.f, 70.f })
+        {
+            const auto feet = centre + dir * distance;
+            const auto hit = physics.castRay(feet + osg::Vec3f(0, 0, 80), feet - osg::Vec3f(0, 0, 12), mask);
+            if (!hit.mHit || hit.mHitNormal.z() < 0.8f)
+                return false;
+        }
+        // Check the whole player's width at several heights above a low lip.
+        // A tall wall, shut door or low ceiling rules the manoeuvre out.
+        const float top = 2 * halfExtents.z() + 76.f - radius;
+        for (float z : { 76.f + radius, halfExtents.z() + 76.f, top })
+        {
+            const auto point = centre + osg::Vec3f(0, 0, z);
+            if (physics.castSphere(point - dir * 100.f, point + dir * 120.f, radius, mask).mHit)
+                return false;
+        }
+        return true;
+    }
+
     bool isWalkRouteBlocked(MWBase::World& world, const MWWorld::Ptr& player, const MWWorld::Ptr& target,
-        const DetourNavigator::AgentBounds& bounds, DetourNavigator::Flags flags, const std::deque<osg::Vec3f>& path)
+        const DetourNavigator::AgentBounds& bounds, DetourNavigator::Flags flags, const std::deque<osg::Vec3f>& path,
+        WalkBlockage& blockage)
     {
         const auto* physics = world.getRayCasting();
         const auto* navigator = world.getNavigator();
@@ -70,16 +114,40 @@ namespace MWAccessibility
             return false;
         const auto half = world.getHalfExtents(player);
         const float radius = std::max(half.x(), half.y());
-        const auto blocked = [&](const osg::Vec3f& a, const osg::Vec3f& b) {
+        const auto blocked = [&](const osg::Vec3f& a, const osg::Vec3f& b, WalkBlockage* reason) {
             const osg::Vec3f up(0, 0, 40);
             const auto hit = physics->castRay(a + up, b + up, MWPhysics::CollisionType_Door);
             const auto& door = hit.mHitObject;
             if (hit.mHit && !door.isEmpty() && door != target && isClosedWalkDoor(door)
                 && (door.getCellRef().isLocked() || !door.getCellRef().getTrap().empty()))
+            {
+                if (reason)
+                    reason->mType = door.getCellRef().isLocked() ? WalkBlockage::Type::Locked
+                                                               : WalkBlockage::Type::Trapped;
                 return true;
-            return isWalkPassageTooNarrow(*physics, a, b, radius);
+            }
+            if (!isWalkPassageTooNarrow(*physics, a, b, radius, reason ? &reason->mCentre : nullptr))
+                return false;
+            if (reason)
+            {
+                reason->mType = WalkBlockage::Type::Narrow;
+                reason->mDirection = osg::Vec3f(b.x() - a.x(), b.y() - a.y(), 0);
+                reason->mDirection.normalize();
+            }
+            return true;
         };
-        if (std::adjacent_find(path.begin(), path.end(), blocked) == path.end())
+        WalkBlockage first;
+        for (std::size_t i = 1; i < path.size(); ++i)
+        {
+            WalkBlockage segment;
+            if (!blocked(path[i - 1], path[i], &segment))
+                continue;
+            if (first.mType == WalkBlockage::Type::None || segment.mType != WalkBlockage::Type::Narrow)
+                first = segment;
+            if (first.mType != WalkBlockage::Type::Narrow)
+                break;
+        }
+        if (first.mType == WalkBlockage::Type::None)
             return false;
 
         // A bad shortcut alone proves nothing. Flood the same navigation mesh
@@ -131,7 +199,7 @@ namespace MWAccessibility
                     const auto* v = tile->verts + 3 * poly->verts[index];
                     return DetourNavigator::fromNavMeshCoordinates(settings, osg::Vec3f(v[0], v[1], v[2]));
                 };
-                if (blocked(vertex(0), vertex(1)))
+                if (blocked(vertex(0), vertex(1), nullptr))
                 {
                     excluded = true;
                     continue;
@@ -146,6 +214,8 @@ namespace MWAccessibility
                     pending.push_back(next);
             }
         }
+        if (excluded)
+            blockage = first;
         return excluded;
     }
 }

@@ -109,6 +109,19 @@ a category rather than assuming it is missing.
 | **Shift + K** | Cycle which objects you see: all → unmarked only → marked only → all |
 | **I** | Inspect the target's hidden state — says whether a one-shot mechanism has "Already used" or is "Not used yet", then reads out script values such as whether a lever is on or off. Says "has no readable state" if there's nothing to report |
 
+When a counter blocks the route to an NPC, auto-walk looks for a spot where
+you can talk across it. Press Space after arrival to start the conversation.
+
+Auto-walk can attempt a running jump through a narrow passage with a low
+obstacle, enough headroom and level ground beyond it. If auto-walk stops,
+listen for the reason. You may still be able to cross manually, unlock a door
+or try again from another position.
+
+If you hear “Something is in the way” when pressing Space or using a lockpick
+or probe on a locked-on target, check the height the scanner reports. A nearby
+target may be on another floor or behind a wall or closed door. You can still
+talk to people across a counter when their upper body is visible.
+
 Your forward, back, left or right movement keys cancel auto-walk. Jumping,
 sneaking and turning do not, and neither does Space (so you can walk to a door
 and open it on arrival). This applies to following a road as well: a movement

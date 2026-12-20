@@ -20,13 +20,31 @@ namespace MWPhysics
 
 namespace MWAccessibility
 {
+    struct WalkBlockage
+    {
+        enum class Type
+        {
+            None,
+            Locked,
+            Trapped,
+            Narrow
+        };
+        Type mType = Type::None;
+        osg::Vec3f mCentre;
+        osg::Vec3f mDirection;
+    };
+
     bool isClosedWalkDoor(const MWWorld::Ptr& door);
 
     bool isWalkPassageTooNarrow(const MWPhysics::RayCastingInterface& physics, const osg::Vec3f& a,
-        const osg::Vec3f& b, float playerRadius);
+        const osg::Vec3f& b, float playerRadius, osg::Vec3f* passageCentre = nullptr);
+
+    bool canJumpPassage(const MWPhysics::RayCastingInterface& physics, const WalkBlockage& passage,
+        const osg::Vec3f& halfExtents);
 
     bool isWalkRouteBlocked(MWBase::World& world, const MWWorld::Ptr& player, const MWWorld::Ptr& target,
-        const DetourNavigator::AgentBounds& bounds, DetourNavigator::Flags flags, const std::deque<osg::Vec3f>& path);
+        const DetourNavigator::AgentBounds& bounds, DetourNavigator::Flags flags, const std::deque<osg::Vec3f>& path,
+        WalkBlockage& blockage);
 }
 
 #endif

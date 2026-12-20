@@ -121,7 +121,7 @@ namespace MWAccessibility
         /// their isEmpty() checks -- so we never hand one out.
         MWWorld::Ptr lockTarget() const;
 
-        /// True if \p target is within the player's activation reach, mirroring
+        /// Check solid obstructions and the player's activation reach, mirroring
         /// the engine's own gate (World::getFocusObject): the base
         /// iMaxActivateDist, extended by the player's active Telekinesis
         /// magnitude for objects whose class allows telekinesis (items and most
@@ -133,9 +133,20 @@ namespace MWAccessibility
         /// substitute the locked target for the camera focus object can re-apply
         /// the SAME reach check the camera ray would have enforced -- otherwise
         /// the substitution silently grants infinite reach (see the lockpick /
-        /// probe path in CharacterController). Returns false when no game is
-        /// running or \p target is empty.
-        static bool isWithinActivationReach(const MWWorld::Ptr& target);
+        /// probe path in CharacterController).
+        enum class ActivationReach
+        {
+            TooFar,
+            Blocked,
+            Clear
+        };
+        /// A proposed standing position lets autowalk evaluate a destination without moving the player.
+        static ActivationReach activationReach(
+            const MWWorld::Ptr& target, std::optional<osg::Vec3f> standingPosition = std::nullopt);
+        static bool isWithinActivationReach(const MWWorld::Ptr& target)
+        {
+            return activationReach(target) == ActivationReach::Clear;
+        }
 
         /// The point on \p target's visual bounding box nearest to \p fromPos, in
         /// world coordinates (clamped per-axis; returns fromPos-projected surface,
@@ -147,17 +158,20 @@ namespace MWAccessibility
         /// to the wrong side of the tent. Routing to this bbox point instead aims
         /// the walker at the geometry the player actually activates. Falls back to
         /// the reference origin when no renderable bounds exist. Mirrors the
-        /// anchor distanceToBounds/isWithinActivationReach measure against.
+        /// anchor isWithinActivationReach measures against.
         static osg::Vec3f nearestBoundsPoint(const osg::Vec3f& fromPos, const MWWorld::Ptr& target);
 
-        /// Speak "<name> is too far away." for \p target. Spoken feedback for an
-        /// interaction the player deliberately attempted on a locked object that
-        /// turned out to be beyond reach -- a blind player has no visual whiff
-        /// cue, so a silent no-op (e.g. lockpicking out of range) leaves them
-        /// with no idea why nothing happened. Used by both the activate path and
-        /// the lockpick/probe path (CharacterController) so the wording matches.
-        /// No-op when no game is running or \p target is empty.
-        void announceTooFarAway(const MWWorld::Ptr& target);
+        /// Explain failed activation and lockpick/probe attempts consistently.
+        void announceReachFailure(const MWWorld::Ptr& target, ActivationReach reach);
+
+        enum class ActivationResult
+        {
+            Unhandled,
+            TooFar,
+            Blocked,
+            Dispatched
+        };
+        ActivationResult activateObject(const MWWorld::Ptr& target);
 
         /// The world object the screen-reader player currently has selected for
         /// the accessible console's click-to-target flow: the locked-on target

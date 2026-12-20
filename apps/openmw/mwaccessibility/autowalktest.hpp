@@ -25,6 +25,7 @@ namespace MWAccessibility
             Loading,
             Settling,
             Walking,
+            WaitingForDialogue,
             Finished
         };
 

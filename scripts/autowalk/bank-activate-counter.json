@@ -1,0 +1,8 @@
+{
+  "cell": "Old Ebonheart, Briricca Private Bank",
+  "start": [2830, 3181, 15105],
+  "kind": "activate",
+  "record": "TR_m3_Accius Emnor",
+  "target": [2987.87, 3181.04, 15130.99],
+  "timeout": 5
+}

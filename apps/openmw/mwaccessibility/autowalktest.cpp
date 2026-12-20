@@ -10,7 +10,9 @@
 
 #include "../mwbase/environment.hpp"
 #include "../mwbase/statemanager.hpp"
+#include "../mwbase/windowmanager.hpp"
 #include "../mwbase/world.hpp"
+#include "../mwgui/mode.hpp"
 #include "../mwworld/cellstore.hpp"
 #include "../mwworld/class.hpp"
 #include "../mwworld/worldmodel.hpp"
@@ -37,7 +39,8 @@ namespace MWAccessibility
         mTolerance = route["tolerance"].as<float>(mKind == "point" ? 64.f : 2.f);
         if (route["cell"].as<std::string>() != cell || !std::isfinite(mStart.length2())
             || !std::isfinite(mTarget.length2()) || !(mTimeout > 0 && mTimeout <= 3600)
-            || !(mTolerance > 0 && mTolerance <= 8192) || (mKind != "point" && mKind != "door" && mKind != "object")
+            || !(mTolerance > 0 && mTolerance <= 8192)
+            || (mKind != "point" && mKind != "door" && mKind != "object" && mKind != "activate" && mKind != "talk")
             || (mKind == "point" && !mRecord.empty()))
             throw std::runtime_error("Invalid autowalk route");
 
@@ -57,6 +60,15 @@ namespace MWAccessibility
 
     void AutoWalkTest::update(float dt)
     {
+        if (mStage == Stage::WaitingForDialogue)
+        {
+            mElapsed += dt;
+            if (MWBase::Environment::get().getWindowManager()->containsMode(MWGui::GM_Dialogue))
+                return finish("pass");
+            if (mElapsed >= mTimeout)
+                return finish("no-dialogue");
+            return;
+        }
         if (mStage == Stage::Finished || !Scanner::isGameplayActive())
             return;
 
@@ -115,6 +127,21 @@ namespace MWAccessibility
                     return finish("ambiguous-target");
                 if (target.isEmpty())
                     return finish("missing-target");
+                if (mKind == "activate")
+                {
+                    mTrace << mElapsed << ',' << pos.x() << ',' << pos.y() << ',' << pos.z() << ",0,0" << std::endl;
+                    const auto result = Scanner::instance().activateObject(target);
+                    if (result == Scanner::ActivationResult::Unhandled)
+                        return finish("unhandled");
+                    if (result == Scanner::ActivationResult::Blocked)
+                        return finish("blocked");
+                    if (result == Scanner::ActivationResult::TooFar)
+                        return finish("out-of-reach");
+                    if (!target.getClass().isNpc())
+                        return finish("pass");
+                    mStage = Stage::WaitingForDialogue;
+                    return;
+                }
                 mRef = target.getCellRef().getRefNum();
                 if (!walker.start(target))
                     return finish(walker.unreachable() ? "unreachable" : "start-failed");
@@ -138,6 +165,15 @@ namespace MWAccessibility
             return finish((pos - mTarget).length() <= mTolerance ? "pass" : "outside-tolerance");
 
         const auto target = env.getWorldModel()->getPtr(mRef);
+        if (mKind == "talk")
+        {
+            if (target.isEmpty() || !target.getClass().isNpc())
+                return finish("missing-npc");
+            if (Scanner::instance().activateObject(target) != Scanner::ActivationResult::Dispatched)
+                return finish("activation-failed");
+            mStage = Stage::WaitingForDialogue;
+            return;
+        }
         finish(!target.isEmpty() && Scanner::isWithinActivationReach(target) ? "pass" : "out-of-reach");
     }
 }

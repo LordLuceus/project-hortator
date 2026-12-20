@@ -1,0 +1,7 @@
+{
+  "cell": "Old Ebonheart, Briricca Private Bank",
+  "start": [2948, 2953, 15105],
+  "kind": "door",
+  "record": "in_impsmall_door_jail_01",
+  "target": [2948, 3002, 14960]
+}

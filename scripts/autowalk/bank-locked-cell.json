@@ -1,0 +1,7 @@
+{
+  "cell": "Old Ebonheart, Briricca Private Bank",
+  "start": [3007, 2853, 14849],
+  "kind": "point",
+  "target": [3006, 3110, 14849],
+  "expect": "unreachable"
+}

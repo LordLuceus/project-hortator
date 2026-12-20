@@ -3077,10 +3077,6 @@ namespace MWAccessibility
 
     namespace
     {
-        // Distance (world units) from \p fromPos to the nearest point of \p
-        // target's world-space bounding box, or to its origin as a fallback when
-        // no renderable bounds are available.
-        //
         // Why bounds, not the origin: a reference's origin sits at its authored
         // pivot, which for many statics (e.g. a hollow tree stump) is at the
         // base, often sunk into the terrain. Measuring origin-to-origin then
@@ -3089,34 +3085,27 @@ namespace MWAccessibility
         // close that vertical gap on foot. Vanilla doesn't hit this because it
         // activates via a camera ray that strikes the visible SURFACE; the
         // nearest-bounding-box point is our equivalent of that surface hit.
-        // The point on target's visual bounding box nearest to fromPos (clamped
-        // per-axis; the point itself if inside). Returns the reference origin when
-        // no renderable bounds exist. Shared by distanceToBounds (reach test) and
-        // Scanner::nearestBoundsPoint (routing target).
-        osg::Vec3f nearestBoundsPointImpl(const osg::Vec3f& fromPos, const MWWorld::Ptr& target)
+        osg::BoundingBox activationBounds(const MWWorld::Ptr& target)
         {
             const osg::Vec3f origin = target.getRefData().getPosition().asVec3();
             auto* node = target.getRefData().getBaseNode();
             if (!node)
-                return origin;
+                return osg::BoundingBox(origin, origin);
 
             osg::ComputeBoundsVisitor cb;
             cb.setTraversalMask(~(MWRender::Mask_ParticleSystem | MWRender::Mask_Effect));
             node->accept(cb);
             const osg::BoundingBox& bb = cb.getBoundingBox();
-            if (!bb.valid())
-                return origin;
+            return bb.valid() ? bb : osg::BoundingBox(origin, origin);
+        }
 
+        osg::Vec3f nearestBoundsPointImpl(const osg::Vec3f& fromPos, const osg::BoundingBox& bb)
+        {
             // Clamp the point to the box on each axis; the clamped point is the
             // nearest surface point (equal to fromPos when inside the box).
             return osg::Vec3f(std::clamp(fromPos.x(), bb.xMin(), bb.xMax()),
                 std::clamp(fromPos.y(), bb.yMin(), bb.yMax()),
                 std::clamp(fromPos.z(), bb.zMin(), bb.zMax()));
-        }
-
-        float distanceToBounds(const osg::Vec3f& fromPos, const MWWorld::Ptr& target)
-        {
-            return (nearestBoundsPointImpl(fromPos, target) - fromPos).length();
         }
     }
 
@@ -3124,26 +3113,26 @@ namespace MWAccessibility
     {
         if (target.isEmpty())
             return fromPos;
-        return nearestBoundsPointImpl(fromPos, target);
+        return nearestBoundsPointImpl(fromPos, activationBounds(target));
     }
 
-    bool Scanner::isWithinActivationReach(const MWWorld::Ptr& target)
+    Scanner::ActivationReach Scanner::activationReach(
+        const MWWorld::Ptr& target, std::optional<osg::Vec3f> standingPosition)
     {
         if (target.isEmpty() || !isGameplayActive())
-            return false;
+            return ActivationReach::TooFar;
 
         MWBase::World* world = MWBase::Environment::get().getWorld();
         MWWorld::Ptr player = world->getPlayerPtr();
         if (player.isEmpty())
-            return false;
+            return ActivationReach::TooFar;
 
         // Gate on the engine's activation distance, matching vanilla reach. The
         // audio beacon already guides the player into range, so this just
         // prevents interacting with things across the room. Measure to the
         // target's nearest bounding-box surface rather than its origin, so an
         // object whose pivot is sunk into the ground (a tree stump, a floor
-        // hatch) still reads as close when the player stands on/over it -- see
-        // distanceToBounds.
+        // hatch) still reads as close when the player stands on/over it.
         //
         // Telekinesis extends reach: the engine (World::getFocusObject) adds
         // feetToGameUnits(telekinesisMagnitude) to the activation distance, but
@@ -3166,15 +3155,41 @@ namespace MWAccessibility
                 reach += telekinesisMagnitude * std::ceil(Constants::UnitsPerFoot);
         }
 
-        const float dist = distanceToBounds(player.getRefData().getPosition().asVec3(), target);
-        return dist <= reach;
+        const osg::Vec3f feet = standingPosition.value_or(player.getRefData().getPosition().asVec3());
+        const osg::BoundingBox bounds = activationBounds(target);
+        if ((nearestBoundsPointImpl(feet, bounds) - feet).length() > reach)
+            return ActivationReach::TooFar;
+
+        // The scanner bypasses the camera ray. Check solid geometry from the
+        // player's upper body, independent of camera direction or third-person view.
+        // Aim above counters as well as at the centre of the object. Hitting the
+        // selected door itself is a success, even when it is locked.
+        const auto* physics = world->getRayCasting();
+        if (!physics)
+            return ActivationReach::Blocked;
+        osg::Vec3f from = feet;
+        from.z() += 1.6f * world->getHalfExtents(player).z();
+        constexpr int mask = MWPhysics::CollisionType_World | MWPhysics::CollisionType_HeightMap
+            | MWPhysics::CollisionType_Door;
+        const auto clear = [&](const osg::Vec3f& to) {
+            const auto hit = physics->castRay(from, to, { player }, {}, mask);
+            return !hit.mHit || hit.mHitObject == target;
+        };
+        osg::Vec3f upper = bounds.center();
+        upper.z() += 0.3f * (bounds.zMax() - bounds.zMin());
+        if (clear(bounds.center()) || clear(upper) || clear(nearestBoundsPointImpl(from, bounds)))
+            return ActivationReach::Clear;
+        return ActivationReach::Blocked;
     }
 
-    void Scanner::announceTooFarAway(const MWWorld::Ptr& target)
+    void Scanner::announceReachFailure(const MWWorld::Ptr& target, ActivationReach reach)
     {
         if (target.isEmpty() || !isGameplayActive())
             return;
-        speak(objectDisplayName(target) + " is too far away.");
+        if (reach == ActivationReach::Blocked)
+            speak(objectDisplayName(target) + ". #{Interface:InteractionBlocked}");
+        else if (reach == ActivationReach::TooFar)
+            speak(objectDisplayName(target) + " is too far away.");
     }
 
     bool Scanner::activateTarget()
@@ -3221,11 +3236,17 @@ namespace MWAccessibility
             }
         }
 
-        if (!isWithinActivationReach(target))
+        // Consume refused interactions too, so the crosshair can't activate another object.
+        return activateObject(target) != ActivationResult::Unhandled;
+    }
+
+    Scanner::ActivationResult Scanner::activateObject(const MWWorld::Ptr& target)
+    {
+        const auto reach = activationReach(target);
+        if (reach != ActivationReach::Clear)
         {
-            announceTooFarAway(target);
-            return true; // Consume: we handled it (by refusing), don't also
-                         // fire the crosshair Activate.
+            announceReachFailure(target, reach);
+            return reach == ActivationReach::Blocked ? ActivationResult::Blocked : ActivationResult::TooFar;
         }
 
         MWBase::World* world = MWBase::Environment::get().getWorld();
@@ -3236,7 +3257,7 @@ namespace MWAccessibility
         // bypasses the camera crosshair entirely -- the whole point, since a
         // blind player can't aim at a small item on a table.
         if (!target.getClass().hasToolTip(target))
-            return false;
+            return ActivationResult::Unhandled;
 
         // If this MECHANISM runs a script, watch for what its activation
         // actually DOES. A sighted player sees the grate slide open or the
@@ -3277,7 +3298,7 @@ namespace MWAccessibility
         }
 
         MWBase::Environment::get().getLuaManager()->objectActivated(target, player);
-        return true;
+        return ActivationResult::Dispatched;
     }
 
     void Scanner::walkToTarget()
@@ -3324,7 +3345,7 @@ namespace MWAccessibility
                 speak("Walking to " + wp->mName + ", " + formatDistance(dist) + ".");
             }
             else
-                speak("Cannot reach " + wp->mName + ".");
+                speak(mAutoWalker.routeFailure(wp->mName));
             return;
         }
 
@@ -3345,7 +3366,7 @@ namespace MWAccessibility
         }
         else
         {
-            speak("Cannot reach " + objectDisplayName(target) + ".");
+            speak(mAutoWalker.routeFailure(objectDisplayName(target)));
         }
     }
 

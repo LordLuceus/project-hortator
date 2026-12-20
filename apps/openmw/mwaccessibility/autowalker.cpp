@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <deque>
 #include <limits>
+#include <numbers>
 #include <optional>
 #include <string>
 #include <vector>
@@ -26,6 +27,7 @@
 #include "../mwbase/luamanager.hpp"
 #include "../mwbase/mechanicsmanager.hpp"
 #include "../mwbase/world.hpp"
+#include "../mwgui/accessibility/speech.hpp"
 
 #include "../mwmechanics/creaturestats.hpp"
 #include "../mwmechanics/movement.hpp"
@@ -545,6 +547,21 @@ namespace MWAccessibility
     AutoWalker::AutoWalker() = default;
     AutoWalker::~AutoWalker() = default;
 
+    std::string AutoWalker::routeFailure(const std::string& name) const
+    {
+        switch (mBlockage.mType)
+        {
+            case WalkBlockage::Type::Locked:
+                return name + ". #{Interface:AutoWalkLocked}";
+            case WalkBlockage::Type::Trapped:
+                return name + ". #{Interface:AutoWalkTrapped}";
+            case WalkBlockage::Type::Narrow:
+                return name + ". #{Interface:AutoWalkNarrow}";
+            default:
+                return name + ". #{Interface:AutoWalkNoRoute}";
+        }
+    }
+
     bool AutoWalker::start(const MWWorld::Ptr& target)
     {
         if (target.isEmpty())
@@ -559,6 +576,7 @@ namespace MWAccessibility
         // chained road walk then saw "did not arrive" and stopped after one leg.
         mArrivedCleanly = false;
         mUnreachable = false;
+        mBlockage = {};
         mSilentArrival = false;
         mTargetName = std::string(target.getClass().getName(target));
         mActive = true;
@@ -594,6 +612,7 @@ namespace MWAccessibility
         // See the Ptr overload: cleared at start, not in resetProgress().
         mArrivedCleanly = false;
         mUnreachable = false;
+        mBlockage = {};
         mSilentArrival = false;
         mTargetName = name;
         mActive = true;
@@ -925,7 +944,7 @@ namespace MWAccessibility
         }
         else
         {
-            speakQueued("Stuck. Cannot reach " + mTargetName + ".");
+            MWGui::A11y::say(routeFailure(mTargetName));
         }
         return true; // cancel the walk
     }
@@ -1091,6 +1110,10 @@ namespace MWAccessibility
         mPathHadWater = false;
         mPathHadDrop = false;
         mTargetMoving = false;
+        mConversationApproach = false;
+        mApproachingJump = false;
+        mJumpStarted = false;
+        mJumpTime = 0.f;
         mMovingTargetStuckTime = 0.0f;
         mAnnouncedTargetMoving = false;
         mSafeTrail.clear();
@@ -1219,9 +1242,8 @@ namespace MWAccessibility
             rawEnd = Scanner::nearestBoundsPoint(probe, mTarget);
         }
 
-        // Assume a normal (navmesh / straight) route until proven otherwise; only
-        // an adopted pathgrid fallback below sets this, which in turn suppresses
-        // the periodic re-path (see mStablePath in the header / onFrame).
+        // Pathgrid fallbacks and conversation spots suppress periodic re-paths
+        // until the target moves. Reconsider both on every rebuild.
         mStablePath = false;
 
         // Fall-arrest defaults OFF and is armed only for coarse route types that
@@ -1334,16 +1356,85 @@ namespace MWAccessibility
         // A complete path can still depend on a door we cannot open or an
         // authored connection too narrow for the player. Preserve existing
         // fallbacks for partial paths and targets far off the navigation mesh.
-        if (initial && snappedOk && !mPathFinder.getPath().empty() && player.isInCell()
+        const bool npc = mHasPtrTarget && mTarget.getClass().isNpc();
+        if ((initial || mConversationApproach) && snappedOk && !mPathFinder.getPath().empty() && player.isInCell()
             && player.getCell()->getCell() && !player.getCell()->getCell()->isExterior()
             && !world->isFlying(player) && !world->isSwimming(player)
             && (mPathFinder.getPath().back() - end).length() < 1.f
-            && (rawEnd - end).length() < kVerticalGapNotable && (start - rawEnd).length() > kArrivalDistance
-            && isWalkRouteBlocked(*world, player, mTarget, bounds, flags, mPathFinder.getPath()))
+            && (rawEnd - end).length() < kVerticalGapNotable
+            && (npc || (start - rawEnd).length() > kArrivalDistance)
+            && isWalkRouteBlocked(*world, player, mTarget, bounds, flags, mPathFinder.getPath(), mBlockage))
         {
+            // A blocked route to the NPC's feet may still leave a clear conversation
+            // across a counter. Try the player's side first, then fan out around the NPC.
+            if (npc)
+            {
+                mConversationApproach = true;
+                if (Scanner::isWithinActivationReach(mTarget))
+                {
+                    mBlockage = {};
+                    mEffectiveTarget = start;
+                    mPathFinder.buildStraightPath(start);
+                    return true;
+                }
+
+                // Require a continuous walkable surface. Retrying with door or
+                // pathgrid links could silently reuse the very link we rejected.
+                constexpr auto walk = DetourNavigator::Flag_walk;
+                constexpr int samples = 16;
+                const float heading = std::atan2(start.y() - rawEnd.y(), start.x() - rawEnd.x());
+                const float radius = 0.8f * world->getMaxActivationDistance();
+                const osg::Vec3f extent(kArrivalDistance, kArrivalDistance, kArrivalDistance);
+                for (int i = 0; i < samples; ++i)
+                {
+                    const int step = i % 2 ? (i + 1) / 2 : -i / 2;
+                    const float angle = heading + step * (2.f * std::numbers::pi_v<float> / samples);
+                    const auto probe = rawEnd + osg::Vec3f(std::cos(angle), std::sin(angle), 0.f) * radius;
+                    const auto spot
+                        = DetourNavigator::findNearestNavMeshPosition(*navigator, bounds, probe, extent, walk);
+                    if (!spot)
+                        continue;
+                    mPathFinder.buildPathByNavMesh(
+                        player, start, *spot, bounds, walk, costs, 0.f, MWMechanics::PathType::Full);
+                    const auto& path = mPathFinder.getPath();
+                    if (path.empty() || (path.back() - *spot).length() > 1.f
+                        || Scanner::activationReach(mTarget, path.back()) != Scanner::ActivationReach::Clear)
+                        continue;
+                    mEffectiveTarget = path.back();
+                    mBlockage = {};
+                    mStablePath = true;
+                    warnRouteHazards();
+                    return true;
+                }
+            }
+            if (mBlockage.mType == WalkBlockage::Type::Narrow && !mApproachingJump)
+            {
+                const auto runUp = mBlockage.mCentre - mBlockage.mDirection * 110.f;
+                const auto landing = mBlockage.mCentre + mBlockage.mDirection * 110.f;
+                const osg::Vec3f extent(32, 32, 24);
+                constexpr auto walk = DetourNavigator::Flag_walk;
+                const auto goal = DetourNavigator::findNearestNavMeshPosition(*navigator, bounds, runUp, extent, walk);
+                const auto farSide
+                    = DetourNavigator::findNearestNavMeshPosition(*navigator, bounds, landing, extent, walk);
+                if (goal && farSide
+                    && canJumpPassage(*world->getRayCasting(), mBlockage, world->getHalfExtents(player)))
+                {
+                    mPathFinder.buildPathByNavMesh(player, start, *goal, bounds, walk, costs, 0.f,
+                        MWMechanics::PathType::Full);
+                    if (!mPathFinder.getPath().empty() && (mPathFinder.getPath().back() - *goal).length() < 1.f)
+                    {
+                        mConversationApproach = false;
+                        mApproachingJump = true;
+                        mStablePath = true;
+                        return true;
+                    }
+                }
+            }
+            mPathFinder.clearPath();
             mUnreachable = true;
             return false;
         }
+        mConversationApproach = false;
 
         // PATHGRID FALLBACK: when the navmesh route falls well short, try to reach
         // the target via the cell's hand-authored pathgrid instead. Built with
@@ -1629,6 +1720,95 @@ namespace MWAccessibility
         speakQueued(msg);
     }
 
+    bool AutoWalker::updatePassageJump(const MWWorld::Ptr& player, float dt)
+    {
+        auto& env = MWBase::Environment::get();
+        MWBase::World* world = env.getWorld();
+        auto* controls = env.getLuaManager()->getActorControls(player);
+        const auto pos = player.getRefData().getPosition().asVec3();
+        const auto& dir = mBlockage.mDirection;
+        const float remaining = (mBlockage.mCentre - pos) * dir;
+        const auto stop = [&]() {
+            MWGui::A11y::say(routeFailure(mTargetName));
+            cancel();
+            return true;
+        };
+        if (!controls)
+            return stop();
+
+        mJumpTime += dt;
+        if (!mJumpStarted)
+        {
+            if (mPathFinder.getPath().empty())
+                return stop();
+            while (mPathFinder.getPath().size() > 1 && (pos - mPathFinder.getPath().front()).length() < 30.f)
+            {
+                mPathFinder.popFrontPoint();
+                mJumpTime = 0.f;
+                mBestDistToGoal = std::numeric_limits<float>::max();
+            }
+            const float distance = (pos - mPathFinder.getPath().front()).length();
+            if (distance + 8.f < mBestDistToGoal)
+            {
+                mBestDistToGoal = distance;
+                mJumpTime = 0.f;
+            }
+            if (mJumpTime > 3.f)
+                return stop();
+            if ((pos - mPathFinder.getPath().back()).length() < 14.f)
+            {
+                if (!world->isOnGround(player)
+                    || !canJumpPassage(*world->getRayCasting(), mBlockage, world->getHalfExtents(player)))
+                    return stop();
+                mJumpStarted = true;
+                mJumpTime = 0.f;
+                MWGui::A11y::say("#{Interface:AutoWalkJump}");
+            }
+        }
+        if (mJumpStarted && remaining < -70.f && world->isOnGround(player)
+            && std::abs(pos.z() - mBlockage.mCentre.z()) < 16.f)
+        {
+            resetProgress();
+            mBlockage = {};
+            if (!rebuildPath(true) || mApproachingJump)
+                return stop();
+            // Keep the new route through the interior. Periodic snapping of a
+            // door on another floor can put the next waypoint behind us again.
+            if (!mHasPtrTarget || !mTarget.getClass().isActor())
+                mStablePath = true;
+            return false;
+        }
+        if (mJumpStarted && mJumpTime > 3.5f)
+            return stop();
+
+        // Release forward input over the landing area. A fast runner may
+        // still be airborne here, so wait for contact before re-pathing.
+        if (mJumpStarted && remaining < -90.f)
+        {
+            controls->mMovement = 0.f;
+            controls->mSideMovement = 0.f;
+            controls->mJump = false;
+            controls->mRun = false;
+            controls->mChanged = true;
+            return true;
+        }
+
+        const auto aim = mJumpStarted ? mBlockage.mCentre + dir * 180.f : mPathFinder.getPath().front();
+        const auto delta = aim - pos;
+        const float yaw = std::atan2(delta.x(), delta.y());
+        const float turn
+            = std::remainder(yaw - player.getRefData().getPosition().rot[2], 2 * std::numbers::pi_v<float>);
+        controls->mYawChange = std::clamp(turn, -6.f * dt, 6.f * dt);
+        controls->mPitchChange = 0.f;
+        controls->mMovement = std::abs(turn) < 0.15f ? 1.f : 0.f;
+        controls->mSideMovement = 0.f;
+        controls->mRun = mJumpStarted;
+        controls->mJump = mJumpStarted && remaining <= 76.f && remaining > 30.f
+            && pos.z() < mBlockage.mCentre.z() + 8.f && world->isOnGround(player);
+        controls->mChanged = true;
+        return true;
+    }
+
     void AutoWalker::onFrame(float dt)
     {
         if (!mActive)
@@ -1663,7 +1843,7 @@ namespace MWAccessibility
                 mNavMeshWaitTime = 0.0f;
                 if (!rebuildPath(/*initial=*/true))
                 {
-                    speakQueued("Cannot reach " + mTargetName + ".");
+                    MWGui::A11y::say(routeFailure(mTargetName));
                     cancel();
                 }
                 return;
@@ -1680,7 +1860,7 @@ namespace MWAccessibility
                 mNavMeshWaitTime = 0.0f;
                 if (!rebuildPath(/*initial=*/true))
                 {
-                    speakQueued("Cannot reach " + mTargetName + ".");
+                    MWGui::A11y::say(routeFailure(mTargetName));
                     cancel();
                 }
             }
@@ -1689,6 +1869,15 @@ namespace MWAccessibility
 
         osg::Vec3f playerPos = player.getRefData().getPosition().asVec3();
         osg::Vec3f targetPos = targetPosition();
+
+        // A wandering NPC may leave the last accessible conversation spot.
+        const auto refreshRoute = [this]() {
+            if (rebuildPath() || !mUnreachable)
+                return true;
+            MWGui::A11y::say(routeFailure(mTargetName));
+            cancel();
+            return false;
+        };
 
         // If we're phasing through a blocking NPC, restore its collision as soon
         // as we've moved clear of where phasing began (we're past the body now),
@@ -1786,24 +1975,9 @@ namespace MWAccessibility
         // refuse to call the rim "arrived".
         bool arrived = arrivedAt(targetPos) || (!mProgressive && !mExactArrival && arrivedAt(mEffectiveTarget));
 
-        // For a NON-ACTOR object target, a horizontal arrival isn't enough when
-        // the object is meaningfully above or below us: require that we can
-        // actually interact with it from here. Arrival already demands we're
-        // within ~48 units horizontally, so this only ever bites a target that's
-        // nearly straight up/down -- e.g. a Dwemer coin on a ledge 5 m overhead,
-        // whose position (and whose snapped navmesh proxy, which lands on the
-        // floor directly beneath it) sits on top of us yet is plainly out of
-        // reach. A ceiling hatch you open from directly below PASSES this check
-        // (it's within activation distance -- that's exactly why the engine lets
-        // you open it from there), so the start-of-game hatch still registers as
-        // arrived; this is the precise distinction that the old horizontal-only
-        // rule couldn't make. isWithinActivationReach measures 3D distance to the
-        // object's nearest bounding-box surface and honours Telekinesis, matching
-        // our own activate gate. Computed only once we'd otherwise declare
-        // arrival, so the per-frame cost of the bounds query is avoided. Actors
-        // are handled by the vertical check inside arrivedAt; waypoints have no
-        // Ptr to reach-test and keep the positional rule.
-        if (arrived && mHasPtrTarget && !mTarget.isEmpty() && !mTarget.getClass().isActor())
+        // A nearby proxy can still be separated from an NPC by a solid wall.
+        // Confirm reach from the actual player position before announcing arrival.
+        if (arrived && mHasPtrTarget && !mTarget.isEmpty())
             arrived = Scanner::isWithinActivationReach(mTarget);
 
         if (arrived)
@@ -2076,13 +2250,16 @@ namespace MWAccessibility
                 mMovingTargetStuckTime += dt;
             if (mMovingTargetStuckTime >= kMovingTargetStuckTimeout)
             {
-                speakQueued("Can't reach " + mTargetName + ".");
+                MWGui::A11y::say(routeFailure(mTargetName));
                 cancel();
                 return;
             }
         }
         else
             mMovingTargetStuckTime = 0.0f;
+
+        if (mApproachingJump && updatePassageJump(player, dt))
+            return;
 
         // --- Door back-off ---------------------------------------------------
         // We just opened a door we were wedged against. The engine won't swing a
@@ -2489,7 +2666,7 @@ namespace MWAccessibility
             mTimeInOscBubble = 0.0f;
             mOscAnchor = playerPos;
             mTimeSinceMove = 0.0f;
-            rebuildPath();
+            refreshRoute();
             return;
         }
 
@@ -2592,7 +2769,8 @@ namespace MWAccessibility
             mTimeSinceMove = 0.0f; // give the wiggle a chance before re-counting
             // Re-path too: the snag may have shifted us enough that a new
             // route opens up.
-            rebuildPath();
+            if (!refreshRoute())
+                return;
         }
 
         // Recovery wiggle in progress: jump while sidestepping to pop the
@@ -2646,7 +2824,8 @@ namespace MWAccessibility
             if (pathGone || (periodicDue && !suppressPeriodic))
             {
                 mTimeSinceRepath = 0.0f;
-                rebuildPath();
+                if (!refreshRoute())
+                    return;
             }
         }
 
@@ -2696,43 +2875,11 @@ namespace MWAccessibility
 
             const float reachDist = world->getMaxActivationDistance();
             const float trueDist = horizDistTo(targetPos);
-            // Horizontal proximity is necessary but NOT sufficient: a target
-            // meaningfully above or below us (an overhead trapdoor, a balcony
-            // hatch) can be ~on top of us horizontally yet metres out of reach.
-            // This is the SAME false-vertical-arrival the primary arrival check
-            // above guards against (fix c4a800441b) -- but this completed-path
-            // branch was still horizontal-only, so a partial/1-node route that
-            // ran out directly beneath a ceiling trapdoor (snap to navmesh
-            // failed, so the route just walks under it) announced a false
-            // "Arrived" while the door sat ~5 m up. Apply the identical gate:
-            // for a non-actor object target require real activation reach (3D
-            // distance to its nearest bounding-box surface, honouring
-            // Telekinesis); a bare waypoint (no Ptr) keeps the horizontal rule.
-            //
-            // For an ACTOR, the authoritative "have we arrived?" question is the
-            // same one that governs whether you can TALK to them: are we within
-            // activation reach? A fixed vertical-proximity gate was too strict --
-            // a Telvanni Mouth sits on a ~2 m dais, so the walk parked right in
-            // front of them (well within talking range) yet the >128u vertical
-            // gap tripped a false "2 metres ahead and 2 metres above" stop. Use
-            // isWithinActivationReach for actors too, but keep vertical proximity
-            // as an additional accept so a same-level NPC we're beside (whose
-            // 3D-to-bounds might edge just past activation distance) still counts.
-            // A balcony NPC genuinely 3-4 m up fails BOTH (out of reach, big
-            // vertical gap), so the original false-arrival guard is preserved.
-            // An mExactArrival target (a levitation shaft) is not something we
-            // "reach" from arm's length: standing within activation distance of
-            // the axis still leaves us beside the hole, so hold it to the same
-            // tight positional threshold the primary arrival check uses.
+            // Waypoints use distance alone. For objects and actors check the
+            // actual interaction from here, including walls and floor separation.
             bool reachOk = mExactArrival ? (trueDist <= arrivalDist) : (trueDist <= reachDist);
-            if (reachOk && mHasPtrTarget && !mTarget.isEmpty())
-            {
-                if (mTarget.getClass().isActor())
-                    reachOk = std::abs(targetPos.z() - playerPos.z()) <= kVerticalGapNotable
-                        || Scanner::isWithinActivationReach(mTarget);
-                else
-                    reachOk = Scanner::isWithinActivationReach(mTarget);
-            }
+            if (mHasPtrTarget && !mTarget.isEmpty() && (reachOk || mConversationApproach))
+                reachOk = Scanner::isWithinActivationReach(mTarget);
             if (reachOk)
             {
                 // The SECOND arrival site (the route ran short but we are close
@@ -2808,7 +2955,7 @@ namespace MWAccessibility
             // try one more rebuild before declaring failure.
             if (!rebuildPath())
             {
-                speakQueued("Cannot reach " + mTargetName + ".");
+                MWGui::A11y::say(routeFailure(mTargetName));
                 cancel();
                 return;
             }

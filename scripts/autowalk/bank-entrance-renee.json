@@ -1,8 +1,7 @@
 {
   "cell": "Old Ebonheart, Briricca Private Bank",
   "start": [2720, 3136, 15105],
-  "kind": "object",
+  "kind": "talk",
   "record": "TR_m3_Renee Locutius",
-  "target": [3288.05, 2910.87, 14877.4],
-  "expect": "unreachable"
+  "target": [3288.05, 2910.87, 14877.4]
 }

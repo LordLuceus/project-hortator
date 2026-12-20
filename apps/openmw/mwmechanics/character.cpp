@@ -1773,11 +1773,12 @@ namespace MWMechanics
                     MWWorld::Ptr locked = MWAccessibility::Scanner::instance().lockTarget();
                     if (!locked.isEmpty())
                     {
-                        if (MWAccessibility::Scanner::isWithinActivationReach(locked))
+                        const auto reach = MWAccessibility::Scanner::activationReach(locked);
+                        if (reach == MWAccessibility::Scanner::ActivationReach::Clear)
                             target = locked;
                         else
                         {
-                            MWAccessibility::Scanner::instance().announceTooFarAway(locked);
+                            MWAccessibility::Scanner::instance().announceReachFailure(locked, reach);
                             target = MWWorld::Ptr();
                         }
                     }

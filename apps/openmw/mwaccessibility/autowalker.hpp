@@ -11,6 +11,7 @@
 #include "../mwmechanics/pathfinding.hpp"
 #include "../mwworld/ptr.hpp"
 #include "verticalshaft.hpp"
+#include "walkreachability.hpp"
 
 namespace MWWorld
 {
@@ -77,6 +78,7 @@ namespace MWAccessibility
         bool arrived() const { return mArrivedCleanly; }
         /// True only when the last walk was rejected before movement by the route check.
         bool unreachable() const { return mUnreachable; }
+        std::string routeFailure(const std::string& name) const;
 
         /// Suppress the spoken "Arrived at X." for the current walk.
         ///
@@ -223,6 +225,11 @@ namespace MWAccessibility
         // Lets a chaining caller distinguish "leg finished" from "stopped".
         bool mArrivedCleanly = false;
         bool mUnreachable = false;
+        WalkBlockage mBlockage;
+        bool mApproachingJump = false;
+        bool mJumpStarted = false;
+        float mJumpTime = 0.f;
+        bool updatePassageJump(const MWWorld::Ptr& player, float dt);
         // Suppresses the spoken arrival for the current walk (see
         // setSilentArrival). Cleared on the next start() so it can never leak
         // into an ordinary walk the player asked for.
@@ -271,6 +278,8 @@ namespace MWAccessibility
         // (we still re-path when the path is consumed, on recovery, or for a
         // moving target). Recomputed on every rebuildPath.
         bool mStablePath = false;
+        // Re-evaluate the conversation spot if a moving NPC forces a new path.
+        bool mConversationApproach = false;
 
         // Whether FALL-ARREST should be active for the CURRENT route. A clean
         // navmesh route can't contain a lethal drop: Recast bakes slope and

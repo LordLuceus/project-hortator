@@ -73,4 +73,46 @@ namespace
         EXPECT_FALSE(isWalkPassageTooNarrow(Passage(10, 56), {}, { 0, 285, 0 }, 29.28f));
         EXPECT_FALSE(isWalkPassageTooNarrow(Passage(20, 20), {}, { 0, 285, 256 }, 29.28f));
     }
+
+    class JumpPassage : public Passage
+    {
+    public:
+        JumpPassage()
+            : Passage(29.9f, 29.9f)
+        {
+        }
+
+        bool mDrop = false;
+        bool mCeiling = false;
+
+        MWPhysics::RayCastingResult castRay(const osg::Vec3f& from, const osg::Vec3f&,
+            const std::vector<MWWorld::ConstPtr>&, const std::vector<MWWorld::Ptr>&, int, int) const override
+        {
+            return { !mDrop || from.y() < 90, { from.x(), from.y(), 0 }, { 0, 0, 1 }, {} };
+        }
+
+        MWPhysics::RayCastingResult castSphere(
+            const osg::Vec3f& from, const osg::Vec3f&, float radius, int, int) const override
+        {
+            return { mCeiling && from.z() + radius > 175.f, {}, {}, {} };
+        }
+    };
+
+    TEST(AutoWalkTarget, OnlyJumpLowPassagesWithFootingAndHeadroom)
+    {
+        JumpPassage physics;
+        const osg::Vec3f half(29.28f, 28.48f, 66.5f);
+        WalkBlockage passage{ WalkBlockage::Type::Narrow, {}, { 0, 1, 0 } };
+        EXPECT_TRUE(canJumpPassage(physics, passage, half));
+        physics.mDrop = true;
+        EXPECT_FALSE(canJumpPassage(physics, passage, half));
+        physics.mDrop = false;
+        physics.mCeiling = true;
+        EXPECT_FALSE(canJumpPassage(physics, passage, half));
+        physics.mCeiling = false;
+        passage.mType = WalkBlockage::Type::Locked;
+        EXPECT_FALSE(canJumpPassage(physics, passage, half));
+        passage.mType = WalkBlockage::Type::Trapped;
+        EXPECT_FALSE(canJumpPassage(physics, passage, half));
+    }
 }

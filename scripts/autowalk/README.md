@@ -47,28 +47,40 @@ The log's `rawEnd` can be a point on the mesh, far from that placement.
   Arrival must put the player within the scanner's activation range. The runner does not activate the target.
 - **point** walks to exact waypoint coordinates. Omit `record`. Arrival must also fall within
   `tolerance` (default 64 units) in three dimensions. Tolerance checks the outcome without changing steering.
-- **expect** defaults to `pass`. Set it to `unreachable` for routes the walker should reject before moving.
+- **talk** walks to an NPC and attempts scanner activation from the actual arrival position.
+  Dialogue must open before the overall timeout. The Accius and Marlena routes start at the bank
+  entrance and test conversation across the counter. The Renee route requires a running jump
+  over the counter followed by a walk downstairs and successful dialogue.
+- **activate** attempts scanner activation from the settled start without walking. It selects a reference
+  like `object`. For NPCs the dialogue window must open within `timeout`. For other targets the scanner
+  must dispatch activation, even if a lock prevents opening. Set `expect` to `blocked` to require a
+  solid obstruction within activation range. The `bank-activate-*.json` examples cover a jail door from
+  two floors and conversation across a counter.
+- **expect** defaults to `pass`. For walking routes, set it to `unreachable` to require rejection before moving.
   A missing reference, failed path build, later stall or timeout will still fail that test.
-  The `bank-entrance-*.json` routes check both reachable and blocked NPCs from the same starting position.
-- **timeout** limits walking time in gameplay seconds (default 60, maximum 3600). A separate wall-clock
+  This status describes the automatic route from this starting position. It makes no claim about
+  manual movement or later changes to the world. The locked room and locked cell examples test
+  refusal to cross a locked door. The jail door itself must remain approachable.
+- **timeout** limits walking or waiting for dialogue in seconds (default 60, maximum 3600). A separate wall-clock
   limit of 90 seconds plus twice the timeout covers startup, menus, hangs and shutdown.
 
 The runner sets `OPENMW_AUTOWALK_TEST=1` only for the child process. The engine allows this mode only on
 a fresh skip-menu start without a save or startup script. After two gameplay seconds it places the
 player, waits three more seconds for physics to settle, and fails with `start-drift` if the player
-moved over 64 units. It then invokes the scanner's autowalker directly. This checks movement, pathfinding
-and arrival. Scanner key handling, prior quest state, dialogue and travel through the exit are outside the test.
+moved over 64 units. It then invokes the scanner's autowalker or object activation directly.
+Scanner key handling, prior quest state and travel through the exit are outside the test.
 
 ## Read the results
 
 The runner prints the run directory under `build-autowalk/` (override with `--output PATH`).
 It leaves each profile there for inspection. Old run directories can be removed when no longer needed.
 
-- `summary.json` contains each route's expected and actual status, elapsed walking seconds and engine exit code.
+- `summary.json` contains each route's expected and actual status, elapsed seconds after settling and engine exit code.
 - Each profile contains the submitted `route.json`, `result.txt`, `openmw.log`, `process.log` and
   `trace.csv` with position, activity and arrival samples roughly every half second and at completion.
 - `missing-target` or `ambiguous-target` means the selector needs adjustment. `stopped` means the walk
   ended without arrival. `out-of-reach` or `outside-tolerance` means the independent arrival check failed.
+  `no-dialogue` means NPC activation was dispatched but dialogue did not open.
   `timeout` is a walk deadline. `process-timeout` means the game did not exit within the wall-clock limit.
 
 Exit code 0 requires every route to match its expected result and every engine process to exit cleanly. A failed run returns 1.
