@@ -510,11 +510,15 @@ only safe doors: a **locked** or **trapped** door is never forced, so auto-walk
 can never spring a trap on you. Passing such a door — a locked house as you
 cross a town, say — doesn't interrupt the walk.
 
-Indoors, you may hear **"Cannot reach"** before you take a step. Auto-walk
-checks for locked or trapped doors and gaps too narrow to steer through.
-If it finds a blockage, it checks for another way through before refusing
-the walk. You can still select a locked door itself, walk up to it, and
-unlock or disarm it before trying your original target again.
+Indoors, auto-walk checks for locked or trapped doors and gaps too narrow
+to steer through. It looks for another way through before telling you what
+blocks the route. You can still select a locked door itself, walk up to it,
+and unlock or disarm it before trying your original target again.
+
+If you hear **“Jumping a low obstacle,”** auto-walk has found room for a
+running jump. It respects your usual run setting on the approach and runs
+for takeoff. If you hear that a narrow passage blocks the route, you may
+still be able to cross manually.
 
 Some obstacles only become apparent along the way. If you reach a locked or
 trapped door that blocks your path, auto-walk can stop there and tell you why.

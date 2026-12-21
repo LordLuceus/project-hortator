@@ -17,6 +17,12 @@ Reuse `MSVC2022_64`. For initial setup, run `bash run_prebuild.sh` in Git Bash f
 
 `build_dev.bat` builds only the engine. Use `reconfigure_dev.bat` to refresh the revision and disable LTO, `build_openmw.bat` for Release, or `build_esmtool.bat` for esmtool.
 
+## Keep Documentation Current
+
+- Update affected documentation in the same change as the code. Before committing, check the diff for changes to player behaviour, controls, announcements, setup, testing and contributor workflows.
+- Record every player-facing fix or feature in `ACCESSIBILITY_CHANGELOG.md` under the appropriate date, newest first. Describe what changed for the player. Update `ACCESSIBILITY_README.md` and `ACCESSIBILITY_KEYS.md` wherever their guidance is affected.
+- Keep contributor guides and script READMEs in sync with tooling changes. After editing accessibility docs, run `.\scripts\build_docs.ps1 -Check` and resolve any failures.
+
 ## Project Hortator Scripts
 
 - Edit root `ACCESSIBILITY_*.md` sources. Run `.\scripts\build_docs.ps1 -Check` to generate and validate HTML using `scripts/a11y-html/`.

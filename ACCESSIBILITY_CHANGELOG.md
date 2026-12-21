@@ -4,6 +4,37 @@ A running log of screen-reader accessibility features added to this OpenMW fork.
 Newest changes are listed first. (OpenMW's own engine changelog lives in
 `CHANGELOG.md`.)
 
+## 2026-12-20 — Auto-walk and scanner fixes
+
+- **Doors on other floors.** Auto-walk now uses the door's height when
+  planning a route. This fixes the walk to the exit from upstairs in Old
+  Ebonheart's Briricca Private Bank.
+- **Blocked routes.** Indoors, auto-walk checks for alternate routes around
+  locked doors, trapped doors and narrow passages before you start moving.
+  If it finds no way through, it tells you what blocks the route. You can
+  still target the door itself to unlock it or disarm a trap.
+- **Running jumps.** Auto-walk can jump a low obstacle when there is enough
+  headroom and room to land. It respects your run setting on the approach
+  and allows more leeway when lining up the jump. This fixes a stop on the
+  way back from Renee to the bank entrance. If you hear a narrow passage
+  warning, you may still be able to cross manually.
+- **Talking across counters.** Auto-walk looks for a spot where you can
+  talk to an NPC without going behind the counter. It also walks closer
+  when a step makes the difference, as on the stairs leading to Gaulus
+  the Jailor in Ebon Tower. Press Space after arrival to talk.
+- **Scanner interactions.** Space, lockpicks and probes now respect solid
+  floors, walls and closed doors. If the centre of a target is hidden,
+  the scanner checks for an exposed edge you can reach. This makes the
+  bank's Bar Door easier to activate without sidestepping.
+- **Bar Door announcements.** The scanner reports whether a scripted Bar
+  Door is open, closed, opening or closing. After you activate it, you
+  hear the final state when it stops moving.
+- **Game shutdown.** Fixed a possible crash on exit by stopping scanner
+  proximity sounds before the sound system shuts down.
+- **For contributors.** The in-game auto-walk test harness runs repeatable
+  routes in isolated profiles. You can add routes without rebuilding the
+  engine. See `scripts/autowalk/README.md` in the source tree.
+
 ## 2026-12-19 — OpenMW 0.52 RC4 integration
 
 - Updated the engine to OpenMW 0.52.0 RC4. Use the full package so the
