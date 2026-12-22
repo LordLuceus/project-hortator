@@ -545,9 +545,9 @@ side.
   beacon (**Ctrl + Enter**) is the easiest way to find the last stretch by ear.
 
 Auto-walk follows the game's navigation mesh — an invisible map of walkable
-ground that the engine builds in the background as you explore. This is reliable
-the vast majority of the time, but it is not perfect, and occasionally it can get
-stuck. The next section is what to do when that happens.
+ground that the engine builds in the background as you explore. Auto-walk may
+pause briefly to let a door swing open or wait for more of an outdoor route to
+load. If you get stuck, try the tips below.
 
 ---
 
@@ -669,46 +669,20 @@ facing itself), and it isn't tied to a specific save being broken.
 
 ### Mods that shrink the player's collision box ("Jammings off")
 
-**Short version: these mods are fine to use and genuinely help in tight spaces.
-Auto-walk now catches the dangerous falls they cause — but in complex multi-level
-Dwemer ruins they can fail to *reach* a target, so go in with levitation
-available.**
+**Start with OpenMW's default Axis-Aligned Box and stock character meshes.**
+If you already use Jammings Off, you can keep it. The smaller collision box
+helps in some tight gaps, but it can also change the route auto-walk takes.
 
-A few mods shrink the player's physical collision box, usually to stop you
-snagging on doorways and narrow gaps. The best-known is **"Jammings off"**
-(it replaces the base animation/skeleton meshes with smaller collision boxes).
-A slimmer body really does help: it fits through tight tomb chokepoints that a
-normal body wedges on, so auto-walk reaches some targets it otherwise couldn't.
+Auto-walk uses the player's collision size to find a route indoors. Where the
+navigation mesh doesn't connect, it may follow the game's hand-placed waypoints.
+On steep stairs, auto-walk now moves closer to the turn before heading for the
+next waypoint. You can still fall with either character size.
 
-The trade-off is in **complex multi-level interiors, especially Dwemer ruins**.
-Auto-walk normally follows the engine's navigation mesh, which is computed for
-your exact body size. Where the mesh doesn't fully connect a tricky multi-level
-route (steep Dwemer stairs and crests are the worst), auto-walk falls back to the
-cell's hand-authored waypoint path — and that path is the **same for every body
-size**. A normal-width body can ride those crests; a shrunk one sometimes can't
-make the step up and **slides off the edge instead**. The classic case is the
-climb out of **Arkngthand**: an unmodded character walks it, a shrunk one slides
-off a ledge inside.
+On routes that use fall protection, auto-walk tries to return you to safe
+ground if a drop threatens a large share of your remaining health. If you hear
+*"Path drops off. Cannot reach … safely."*, try another approach. Smaller falls
+can still hurt you.
 
-**What auto-walk now does about it.** When the shrunk body pitches into a fall
-during auto-walk, the game **catches you** — it snaps you back to the last safe
-ground you crossed, stops, and says *"Path drops off. Cannot reach … safely."*
-You stay alive and standing instead of dying.
-
-The catch is aimed at the falls that would really hurt: it steps in when the drop
-would cost you a large share of your remaining health, and lets small stumbles
-run their course. It is armed on the rougher route types — including the
-hand-authored waypoint path these mods push you onto, which is exactly the case
-described above — rather than on every walk. So these mods are **much safer**
-than they were, though "safer" is not "risk-free": keep an ear on your health in
-unfamiliar multi-level ruins.
-
-What the catch *can't* do is get you up a crest your body physically can't climb.
-So in those spots auto-walk will stop short rather than reach the target. Practical
-advice:
-
-- **Keep the mod if you like it** — the tight-space benefit is real, and falls are
-  now caught rather than fatal.
 - **Carry a levitation option** (spell, potion, or scroll) when exploring Dwemer
   ruins and other complex multi-level interiors. If auto-walk reports it can't
   reach somewhere safely, a short levitate gets you over the crest, then walk on.
@@ -716,9 +690,6 @@ advice:
   meshes), so it's safe to toggle on and off whenever you like — you can leave it
   on for general play and switch it off before a Dwemer ruin if you'd rather have
   stock routing there, with no effect on your save.
-- If you'd rather auto-walk just route everything the normal way, **removing the
-  collision-box mod** restores stock routing (you lose the tight-space benefit but
-  every navmesh route is one your body can walk).
 
 ### A target says "Arrived" but you can't interact with it
 

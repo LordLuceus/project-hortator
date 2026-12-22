@@ -3233,6 +3233,21 @@ namespace MWAccessibility
                 }
             }
         }
+        // A recessed door can sit behind the collision hull of its frame. Accept
+        // only an exact first visible hit within reach, as for manual activation.
+        if (target.getClass().isDoor() && !standingPosition)
+        {
+            osg::Vec3f aim = bounds.center();
+            aim.z() = std::clamp(from.z(), bounds.zMin(), bounds.zMax());
+            auto direction = aim - from;
+            if (direction.normalize() > 0.f)
+            {
+                MWPhysics::RayCastingResult hit;
+                if (world->castRenderingRay(hit, from, from + direction * reach, true, false, false)
+                    && hit.mHitObject == target)
+                    return ActivationReach::Clear;
+            }
+        }
         return ActivationReach::Blocked;
     }
 

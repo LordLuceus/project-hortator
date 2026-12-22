@@ -8,6 +8,24 @@ namespace
 {
     using namespace MWAccessibility;
 
+    TEST(AutoWalkTarget, ClearUphillBendsBeforeTurning)
+    {
+        const osg::Vec3f bend(0, 300, 100);
+        EXPECT_EQ(uphillTurnOffset({}, bend, { 200, 500, 200 }, 22), osg::Vec3f(0, 44, 0));
+        EXPECT_EQ(uphillTurnOffset({}, bend, { 0, 500, 200 }, 22), osg::Vec3f());
+        EXPECT_EQ(uphillTurnOffset({}, bend, { 200, 500, 10 }, 22), osg::Vec3f());
+        EXPECT_EQ(uphillTurnOffset({}, bend, { 100, 100, 200 }, 22), osg::Vec3f());
+    }
+
+    TEST(AutoWalkTarget, PassingFirstWaypointDoesNotSkipADistantTurn)
+    {
+        const osg::Vec3f start(20, 15, 0), corner(0, 300, 0);
+        EXPECT_TRUE(passedWalkWaypoint(start, {}, corner, 64));
+        EXPECT_FALSE(passedWalkWaypoint(start, corner, { 490, 270, 0 }, 64));
+        EXPECT_FALSE(passedWalkWaypoint({ 20, 15, -256 }, {}, corner, 64));
+        EXPECT_FALSE(passedWalkWaypoint({ 0, -10, 0 }, {}, corner, 64));
+    }
+
     TEST(AutoWalkTarget, BankExitUsesDoorElevationFromUpstairs)
     {
         const osg::Vec3f player(3448.55f, 2993.57f, 15361.f);
@@ -84,19 +102,63 @@ namespace
 
         bool mDrop = false;
         bool mCeiling = false;
+        bool mPanel = false;
+        bool mActor = false;
 
         MWPhysics::RayCastingResult castRay(const osg::Vec3f& from, const osg::Vec3f&,
-            const std::vector<MWWorld::ConstPtr>&, const std::vector<MWWorld::Ptr>&, int, int) const override
+            const std::vector<MWWorld::ConstPtr>&, const std::vector<MWWorld::Ptr>&, int mask, int) const override
         {
+            if (mask == MWPhysics::CollisionType_Actor)
+                return { mActor && from.x() < -20.f, {}, {}, {} };
             return { !mDrop || from.y() < 90, { from.x(), from.y(), 0 }, { 0, 0, 1 }, {} };
         }
 
         MWPhysics::RayCastingResult castSphere(
             const osg::Vec3f& from, const osg::Vec3f&, float radius, int, int) const override
         {
-            return { mCeiling && from.z() + radius > 175.f, {}, {}, {} };
+            const bool panel = mPanel && from.x() - radius < -32.f;
+            return { panel || (mCeiling && from.z() + radius > 175.f), {}, {}, {} };
         }
     };
+
+    TEST(AutoWalkTarget, JumpAvoidsRaisedPanelFromEitherSide)
+    {
+        JumpPassage physics;
+        physics.mPanel = true;
+        const osg::Vec3f half(29.f, 28.f, 66.f);
+        for (float direction : { -1.f, 1.f })
+        {
+            WalkBlockage passage{ WalkBlockage::Type::Narrow, {}, { 0, direction, 0 } };
+            ASSERT_TRUE(alignPassageJump(physics, passage, half));
+            EXPECT_GT(passage.mCentre.x(), 0.f);
+            EXPECT_FLOAT_EQ(passage.mCentre.y(), 0.f);
+        }
+        physics.mCeiling = true;
+        WalkBlockage blocked{ WalkBlockage::Type::Narrow, {}, { 0, 1, 0 } };
+        EXPECT_FALSE(alignPassageJump(physics, blocked, half));
+        EXPECT_EQ(blocked.mCentre, osg::Vec3f());
+    }
+
+    TEST(AutoWalkTarget, KeepLandingClearOfNearbyActors)
+    {
+        JumpPassage physics;
+        WalkBlockage passage{ WalkBlockage::Type::Narrow, {}, { 0, 1, 0 } };
+        ASSERT_TRUE(alignPassageJump(physics, passage, { 29, 28, 66 }));
+        EXPECT_EQ(passage.mCentre, osg::Vec3f());
+        physics.mActor = true;
+        ASSERT_TRUE(alignPassageJump(physics, passage, { 29, 28, 66 }));
+        EXPECT_GT(passage.mCentre.x(), 0.f);
+    }
+
+    TEST(AutoWalkTarget, OnlyWaitForDistantPartialExteriorPathsWithinBudget)
+    {
+        EXPECT_TRUE(retryPartialWalk(true, false, 1200, 0));
+        EXPECT_TRUE(retryPartialWalk(true, false, 1200, 7));
+        EXPECT_FALSE(retryPartialWalk(true, false, 1200, 8));
+        EXPECT_FALSE(retryPartialWalk(false, false, 1200, 0));
+        EXPECT_FALSE(retryPartialWalk(true, true, 1200, 0));
+        EXPECT_FALSE(retryPartialWalk(true, false, 500, 0));
+    }
 
     TEST(AutoWalkTarget, JumpRunUpAllowsLongitudinalErrorButRequiresAlignment)
     {

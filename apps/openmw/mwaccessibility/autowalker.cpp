@@ -807,6 +807,27 @@ namespace MWAccessibility
         MWWorld::Ptr door = res.mHitObject;
         if (!isClosedWalkDoor(door))
             return DoorProbe::None;
+        // A side door can swing across a path that never goes through it.
+        if (!blockOnUnopenable && !mPathFinder.getPath().empty())
+        {
+            auto from = chest;
+            bool crosses = false;
+            for (auto point : mPathFinder.getPath())
+            {
+                point.z() += 32.f;
+                if (world->hasCollisionWithDoor(door, from, point))
+                {
+                    crosses = true;
+                    break;
+                }
+                if ((point - chest).length() > probeLen)
+                    break;
+                from = point;
+            }
+            if (!crosses)
+                return DoorProbe::None;
+        }
+
 
         // The door we're WALKING TO is never a blocker -- it's the destination.
         // Without this, walking to a teleport door (e.g. an Ashlander yurt's load
@@ -1073,6 +1094,9 @@ namespace MWAccessibility
     {
         mFinalApproach = false;
         mTimeSinceRepath = 0.0f;
+        mPartialWait = mDoorWait = 0.f;
+        mBypass.clear();
+        mPartialRetries = 0;
         // Clear any deferred-start hold: a fresh walk re-probes the navmesh
         // itself, and a stale flag here would silently freeze the new walk.
         mAwaitingNavMesh = false;
@@ -1257,6 +1281,13 @@ namespace MWAccessibility
         DetourNavigator::Flags flags = playerNavigatorFlags();
         DetourNavigator::AreaCosts costs = defaultAreaCosts();
         DetourNavigator::Navigator* navigator = world->getNavigator();
+        // PathFinder can synthesize a straight route for an unregistered agent.
+        if (navigator && !navigator->getNavMesh(bounds) && !world->isFlying(player) && !world->isSwimming(player))
+        {
+            mPathFinder.clearPath();
+            mUnreachable = true;
+            return false;
+        }
 
         // PROGRESSIVE (cross-cell) mode. Only a 3x3 cell grid is loaded around
         // the player, so a target farther than ~one cell is off the navmesh and
@@ -1340,6 +1371,9 @@ namespace MWAccessibility
             MWMechanics::PathType::Partial);
 
         const bool navPathOk = mPathFinder.isPathConstructed();
+        if (navPathOk && player.isInCell() && !player.getCell()->isExterior()
+            && std::abs(start.z() - end.z()) > kVerticalGapNotable)
+            mStablePath = true;
 
         // How far short of the true target does the navmesh route end? A large
         // value means the route stopped well before the goal -- typically the lip
@@ -1363,7 +1397,8 @@ namespace MWAccessibility
             && (mPathFinder.getPath().back() - end).length() < 1.f
             && (rawEnd - end).length() < kVerticalGapNotable
             && (npc || (start - rawEnd).length() > kArrivalDistance)
-            && isWalkRouteBlocked(*world, player, mTarget, bounds, flags, mPathFinder.getPath(), mBlockage))
+            && (isWalkRouteBlocked(*world, player, mTarget, bounds, flags, mPathFinder.getPath(), mBlockage)
+                || (npc && std::abs(start.z() - rawEnd.z()) < kVerticalGapNotable)))
         {
             // A blocked route to the NPC's feet may still leave a clear conversation
             // across a counter. Try the player's side first, then fan out around the NPC.
@@ -1394,21 +1429,30 @@ namespace MWAccessibility
                         = DetourNavigator::findNearestNavMeshPosition(*navigator, bounds, probe, extent, walk);
                     if (!spot)
                         continue;
-                    mPathFinder.buildPathByNavMesh(
+                    MWMechanics::PathFinder approach;
+                    approach.buildPathByNavMesh(
                         player, start, *spot, bounds, walk, costs, 0.f, MWMechanics::PathType::Full);
-                    const auto& path = mPathFinder.getPath();
+                    const auto& path = approach.getPath();
                     if (path.empty() || (path.back() - *spot).length() > 1.f
                         || Scanner::activationReach(mTarget, path.back()) != Scanner::ActivationReach::Clear)
                         continue;
                     mEffectiveTarget = path.back();
+                    mPathFinder = std::move(approach);
                     mBlockage = {};
                     mStablePath = true;
                     warnRouteHazards();
                     return true;
                 }
+                if (mBlockage.mType == WalkBlockage::Type::None)
+                {
+                    mConversationApproach = false;
+                    return true;
+                }
             }
             if (mBlockage.mType == WalkBlockage::Type::Narrow && !mApproachingJump)
             {
+                const bool aligned
+                    = alignPassageJump(*world->getRayCasting(), mBlockage, world->getHalfExtents(player));
                 const auto runUp = mBlockage.mCentre - mBlockage.mDirection * 110.f;
                 const auto landing = mBlockage.mCentre + mBlockage.mDirection * 110.f;
                 const osg::Vec3f extent(32, 32, 24);
@@ -1416,11 +1460,10 @@ namespace MWAccessibility
                 const auto goal = DetourNavigator::findNearestNavMeshPosition(*navigator, bounds, runUp, extent, walk);
                 const auto farSide
                     = DetourNavigator::findNearestNavMeshPosition(*navigator, bounds, landing, extent, walk);
-                if (goal && farSide
-                    && canJumpPassage(*world->getRayCasting(), mBlockage, world->getHalfExtents(player)))
+                if (aligned && goal && farSide)
                 {
-                    mPathFinder.buildPathByNavMesh(player, start, *goal, bounds, walk, costs, 0.f,
-                        MWMechanics::PathType::Full);
+                    mPathFinder.buildPathByNavMesh(player, start, *goal, bounds, walk | DetourNavigator::Flag_openDoor,
+                        costs, 0.f, MWMechanics::PathType::Full);
                     if (!mPathFinder.getPath().empty() && (mPathFinder.getPath().back() - *goal).length() < 1.f)
                     {
                         mConversationApproach = false;
@@ -1462,7 +1505,33 @@ namespace MWAccessibility
                     pgShortfall = horizShortfall(pg.getPath().back());
                     if (pgShortfall < navShortfall - kPathgridFallbackImprovement)
                     {
-                        mPathFinder = std::move(pg);
+                        // A pathgrid turn can sit on the very edge of a ramp.
+                        // Extend only over supported ground with room to pass.
+                        const auto& points = pg.getPath();
+                        const auto* physics = world->getRayCasting();
+                        const auto half = world->getHalfExtents(player);
+                        const float radius = std::max(half.x(), half.y());
+                        const int mask = MWPhysics::CollisionType_World | MWPhysics::CollisionType_Door;
+                        mPathFinder.clearPath();
+                        for (std::size_t i = 0; i < points.size(); ++i)
+                        {
+                            auto point = points[i];
+                            if (physics && i > 0 && i + 1 < points.size())
+                            {
+                                const auto offset = uphillTurnOffset(points[i - 1], point, points[i + 1], radius);
+                                if (offset.length2() > 0.f)
+                                {
+                                    const auto ahead = point + offset;
+                                    const osg::Vec3f up(0, 0, half.z() + radius);
+                                    const auto floor = physics->castRay(ahead + up, ahead - osg::Vec3f(0, 0, 12), mask);
+                                    if (floor.mHit && floor.mHitNormal.z() > 0.65f
+                                        && floor.mHitPos.z() < points[i + 1].z()
+                                        && !physics->castSphere(point + up, ahead + up, radius, mask).mHit)
+                                        point = floor.mHitPos;
+                                }
+                            }
+                            mPathFinder.addPointToPath(point);
+                        }
                         usedPathgrid = true;
                         // Coarse hand-authored nodes can bridge gaps the navmesh
                         // would refuse, so arm fall-arrest for a pathgrid route.
@@ -1483,41 +1552,22 @@ namespace MWAccessibility
         // reach" only when even straight-line fails.
         if (!mPathFinder.isPathConstructed())
         {
+            if (mPartialRetries > 0)
+                return false;
             mPathFinder.buildStraightPath(end);
             // A blind bee-line ignores all geometry and can run straight off a
             // ledge, so arm fall-arrest for this route.
             mFallArrestEnabled = true;
         }
 
-        // NO-BACKSTEP PRUNE. A freshly built route can begin with one or more
-        // waypoints we have ALREADY walked past -- most visibly with the coarse
-        // pathgrid fallback, where the nearest node is often just behind us on a
-        // staircase. Steering to such a node turns us around and (combined with
-        // the next rebuild re-adding it) produces the up-then-back-down stair
-        // oscillation. Drop any leading waypoints that lie behind us relative to
-        // the direction of the FOLLOWING waypoint: a node is "behind" when the
-        // player has already passed the plane through it perpendicular to the
-        // node->next segment, i.e. (player - node) . (next - node) > 0. We keep
-        // at least one waypoint so there is always something to steer toward.
+        // Skip a coarse pathgrid point just behind us on a staircase without
+        // dropping the turns of a route that doubles back on itself.
+        while (mPathFinder.getPath().size() > 1)
         {
-            std::size_t pruned = 0;
-            while (mPathFinder.getPath().size() > 1)
-            {
-                const std::deque<osg::Vec3f>& path = mPathFinder.getPath();
-                const osg::Vec3f& node = path[0];
-                const osg::Vec3f& next = path[1];
-                const osg::Vec3f seg = next - node;
-                if (seg.length2() < 1.0f)
-                    break; // degenerate; leave it
-                if ((start - node) * seg > 0.0f)
-                {
-                    mPathFinder.popFrontPoint();
-                    ++pruned;
-                }
-                else
-                    break;
-            }
-            (void)pruned;
+            const auto& path = mPathFinder.getPath();
+            if (!passedWalkWaypoint(start, path[0], path[1], 2 * kWaypointTolerance))
+                break;
+            mPathFinder.popFrontPoint();
         }
 
         // [a11y] DIAGNOSTIC (temporary): multi-level navmesh-island bug. Logs the
@@ -1720,6 +1770,60 @@ namespace MWAccessibility
         speakQueued(msg);
     }
 
+    // An open leaf can still cover the approach to a corner. Find the nearest
+    // parallel lane with room for the body, keeping the original route beyond it.
+    bool AutoWalker::tryBypass(const MWWorld::Ptr& player, const osg::Vec3f& position)
+    {
+        if (mPathFinder.getPath().empty() || !player.isInCell() || player.getCell()->isExterior())
+            return false;
+        MWBase::World* world = MWBase::Environment::get().getWorld();
+        const auto* physics = world->getRayCasting();
+        auto forward = mPathFinder.getPath().front() - position;
+        forward.z() = 0.f;
+        const float distance = forward.normalize();
+        const auto half = world->getHalfExtents(player);
+        const float radius = std::max(half.x(), half.y());
+        if (!physics || distance < radius || !world->isOnGround(player))
+            return false;
+        const osg::Vec3f side(forward.y(), -forward.x(), 0.f);
+        const int mask = MWPhysics::CollisionType_World | MWPhysics::CollisionType_Door;
+        const osg::Vec3f up(0, 0, 40);
+        const auto step = forward * std::min(distance, radius * 3);
+        const auto clear = [&](const osg::Vec3f& from, const osg::Vec3f& delta) {
+            return !physics->castSphere(from + up, from + up + delta, radius * 0.9f, mask).mHit;
+        };
+        const auto supported = [&](const osg::Vec3f& p) {
+            const auto floor = physics->castRay(p + up, p - up, MWPhysics::CollisionType_World);
+            return floor.mHit && floor.mHitNormal.z() > 0.7f && std::abs(floor.mHitPos.z() - p.z()) < 24.f;
+        };
+        // A sphere misses a box corner grazing the edge of a doorway.
+        const auto laneClear = [&](const osg::Vec3f& p) {
+            if (!clear(p, step))
+                return false;
+            for (float offset : { -radius, radius })
+            {
+                const auto edge = p + up + side * offset;
+                if (physics->castRay(edge, edge + step, { player }, {}, mask | MWPhysics::CollisionType_Actor).mHit)
+                    return false;
+            }
+            return true;
+        };
+        if (laneClear(position))
+            return false;
+        for (float scale : { 0.75f, -0.75f, 1.5f, -1.5f, 2.5f, -2.5f, 3.5f, -3.5f })
+        {
+            const auto shift = side * (scale * radius);
+            const auto corner = position + shift;
+            if (!supported(corner) || !supported(corner + step) || !clear(position, shift)
+                || !laneClear(corner))
+                continue;
+            mBypass = { corner, corner + step };
+            mBypassTime = 3.f;
+            return true;
+        }
+        return false;
+    }
+
     bool AutoWalker::updatePassageJump(const MWWorld::Ptr& player, float dt)
     {
         auto& env = MWBase::Environment::get();
@@ -1753,12 +1857,19 @@ namespace MWAccessibility
                 mBestDistToGoal = distance;
                 mJumpTime = 0.f;
             }
+            if (mJumpTime > 0.7f && mRecoveryAttempts < 2 && tryBypass(player, pos))
+            {
+                ++mRecoveryAttempts;
+                mJumpTime = 0.f;
+                return true;
+            }
             if (mJumpTime > 3.f)
                 return stop();
             // The navmesh point is a guide for the run-up. Allow some leeway along
             // the approach while keeping the player in the checked jump corridor.
-            if (mPathFinder.getPath().size() == 1 && distance < 32.f && isInJumpRunUp(mBlockage, pos)
-                && world->isOnGround(player))
+            if (mPathFinder.getPath().size() == 1 && distance < 18.f
+                && std::abs((mBlockage.mCentre - pos) * osg::Vec3f(dir.y(), -dir.x(), 0)) < 6.f
+                && isInJumpRunUp(mBlockage, pos) && world->isOnGround(player))
             {
                 if (!canJumpPassage(*world->getRayCasting(), mBlockage, world->getHalfExtents(player)))
                     return stop();
@@ -1776,8 +1887,7 @@ namespace MWAccessibility
                 return stop();
             // Keep the new route through the interior. Periodic snapping of a
             // door on another floor can put the next waypoint behind us again.
-            if (!mHasPtrTarget || !mTarget.getClass().isActor())
-                mStablePath = true;
+            mStablePath = true;
             return false;
         }
         if (mJumpStarted && mJumpTime > 3.5f)
@@ -1795,7 +1905,9 @@ namespace MWAccessibility
             return true;
         }
 
-        const auto aim = mJumpStarted ? mBlockage.mCentre + dir * 180.f : mPathFinder.getPath().front();
+        auto aim = mJumpStarted ? mBlockage.mCentre + dir * 180.f : mPathFinder.getPath().front();
+        if (!mJumpStarted && mPathFinder.getPath().size() == 1 && (aim - pos).length() < 32.f)
+            aim = mBlockage.mCentre - dir * 110.f;
         const auto delta = aim - pos;
         const float yaw = std::atan2(delta.x(), delta.y());
         const float turn
@@ -2044,11 +2156,8 @@ namespace MWAccessibility
             mHasPrevZ = true;
             mWalkClock += dt;
 
-            // Accumulate continuous airborne-descent time; reset the moment we're
-            // grounded, rising, or not actually descending. This is the frame-rate
-            // independent "is this a sustained fall?" signal that distinguishes a
-            // real plunge from a one-frame step/ledge velocity spike.
-            if (!onGround && !flying && vertVel < 0.0f)
+            // Several render frames may share one physics position.
+            if (!onGround && !flying && (vertVel < 0.f || (vertVel == 0.f && mFallTime > 0.f)))
                 mFallTime += dt;
             else
                 mFallTime = 0.0f;
@@ -2262,8 +2371,24 @@ namespace MWAccessibility
         else
             mMovingTargetStuckTime = 0.0f;
 
-        if (mApproachingJump && updatePassageJump(player, dt))
+        if (mDoorWait > 0.f || mPartialWait > 0.f)
+        {
+            mLastPos = playerPos;
+            if (auto* controls = MWBase::Environment::get().getLuaManager()->getActorControls(player))
+            {
+                controls->mMovement = controls->mSideMovement = 0.f;
+                controls->mJump = false;
+                controls->mChanged = true;
+            }
+            if (mDoorWait > 0.f)
+                mDoorWait -= dt;
+            else if ((mPartialWait -= dt) <= 0.f)
+            {
+                mTimeSinceRepath = 0.f;
+                refreshRoute();
+            }
             return;
+        }
 
         // --- Door back-off ---------------------------------------------------
         // We just opened a door we were wedged against. The engine won't swing a
@@ -2314,10 +2439,31 @@ namespace MWAccessibility
             mDoorScanCooldown -= dt;
         if (mLastOpenedDoorTimer > 0.0f)
             mLastOpenedDoorTimer -= dt;
-        if (mDoorScanCooldown <= 0.0f && mRecoveryTimer <= 0.0f && !mAwaitingNavMesh)
+        if (mDoorScanCooldown <= 0.0f && mRecoveryTimer <= 0.0f && !mAwaitingNavMesh && !mJumpStarted)
         {
             mDoorScanCooldown = kDoorScanInterval;
             const float scanYaw = pathBearingOrFacing(player, playerPos);
+            if (!mApproachingJump && world->getRayCasting() && !mPathFinder.getPath().empty())
+            {
+                const auto up = osg::Vec3f(0, 0, 64);
+                auto delta = mPathFinder.getPath().front() - playerPos;
+                const auto distance = delta.normalize();
+                const auto hit = world->getRayCasting()->castRay(playerPos + up,
+                    playerPos + up + delta * std::min(distance, 120.f), MWPhysics::CollisionType_World);
+                const auto& gate = hit.mHitObject;
+                if (hit.mHit && !gate.isEmpty() && gate != mTarget
+                    && (gate != mLastOpenedDoor || mLastOpenedDoorTimer <= 0.f)
+                    && Scanner::scriptedDoorState(gate) == Scanner::ScriptedDoorState::Closed
+                    && !gate.getCellRef().isLocked() && gate.getCellRef().getTrap().empty()
+                    && Scanner::isWithinActivationReach(gate))
+                {
+                    MWBase::Environment::get().getLuaManager()->objectActivated(gate, player);
+                    mLastOpenedDoor = gate;
+                    mLastOpenedDoorTimer = kDoorReopenGuard;
+                    mDoorWait = 1.5f;
+                    return;
+                }
+            }
             // Sweep a fan centred on the route bearing rather than trusting a
             // single ray (see kDoorFanRays). Stop at the first ray that
             // resolves: Opened means we're done, Blocked means locked/trapped
@@ -2346,17 +2492,43 @@ namespace MWAccessibility
             }
             if (approachDoor == DoorProbe::Opened)
             {
-                // Opened from a distance, so we are NOT flush against it and do
-                // not need the reverse-step that the contact path uses -- the
-                // door has room to swing and we can keep walking straight in.
-                // Refresh the progress budgets: the moment spent waiting for the
-                // swing must not count against stuck detection.
+                // Let the panel clear the approach before moving into its arc.
+                mDoorWait = 1.25f;
+                mTimeInOscBubble = 0.f;
                 mTimeSinceMove = 0.0f;
                 mTimeSinceProgress = 0.0f;
                 mBestDistToGoal = std::numeric_limits<float>::max();
                 mBestPathRemaining = std::numeric_limits<float>::max();
+                return;
             }
         }
+
+        if (!mBypass.empty())
+        {
+            if ((mBypassTime -= dt) <= 0.f)
+                mBypass.clear();
+            else if ((mBypass.front() - playerPos).length() < 10.f)
+                mBypass.pop_front();
+            if (!mBypass.empty())
+            {
+                if (auto* controls = MWBase::Environment::get().getLuaManager()->getActorControls(player))
+                {
+                    const auto delta = mBypass.front() - playerPos;
+                    const float turn = std::remainder(std::atan2(delta.x(), delta.y())
+                        - player.getRefData().getPosition().rot[2], 2 * std::numbers::pi_v<float>);
+                    controls->mYawChange = std::clamp(turn, -6.f * dt, 6.f * dt);
+                    controls->mMovement = std::abs(turn) < 0.15f ? 1.f : 0.f;
+                    controls->mSideMovement = 0.f;
+                    controls->mJump = false;
+                    controls->mChanged = true;
+                }
+                return;
+            }
+            mTimeSinceMove = 0.f;
+            mLastPos = playerPos;
+        }
+        if (mApproachingJump && updatePassageJump(player, dt))
+            return;
 
         // --- Step-charge maneuver --------------------------------------------
         // Mount a step the physics stepper won't auto-climb by backing off for a
@@ -2665,6 +2837,8 @@ namespace MWAccessibility
             // Kick off a recovery wiggle (and a re-path) to try to break the
             // loop; reset the bubble so we give the wiggle a fair chance.
             ++mRecoveryAttempts;
+            if (mRecoveryAttempts == 1 && tryBypass(player, playerPos))
+                return;
             mRecoveryTimer = kRecoveryDuration;
             mRecoveryDir = chooseRecoverySide(player, playerPos, oscYaw, -mRecoveryDir);
             mTimeInOscBubble = 0.0f;
@@ -2761,6 +2935,8 @@ namespace MWAccessibility
                 return;
             }
             ++mRecoveryAttempts;
+            if (mRecoveryAttempts == 1 && tryBypass(player, playerPos))
+                return;
             mRecoveryTimer = kRecoveryDuration;
             // Choose the sidestep direction by probing both sides for open
             // space rather than blindly alternating: this is what lets us
@@ -2824,7 +3000,9 @@ namespace MWAccessibility
             mTimeSinceRepath += dt;
             const bool periodicDue = mTimeSinceRepath >= kRepathInterval;
             const bool pathGone = !mPathFinder.isPathConstructed();
-            const bool suppressPeriodic = mStablePath && !mTargetMoving;
+            // A swinging door temporarily changes the nearest connected polygon.
+            // Keep approaching the original opening until the player clears it.
+            const bool suppressPeriodic = (mStablePath || mLastOpenedDoorTimer > 0.f) && !mTargetMoving;
             if (pathGone || (periodicDue && !suppressPeriodic))
             {
                 mTimeSinceRepath = 0.0f;
@@ -2842,7 +3020,12 @@ namespace MWAccessibility
         // the usual 48-unit tolerance can end the path before we can see the
         // NPC. The reach check above still lets us stop as soon as we can talk.
         constexpr float conversationTolerance = 8.f;
-        mPathFinder.update(playerPos, kWaypointTolerance,
+        const auto& nodes = mPathFinder.getPath();
+        const bool climbing = nodes.size() > 1 && nodes[1].z() - playerPos.z() > 48.f;
+        // Projected shortcuts can cut a ramp crest or skip a turn of a spiral.
+        if (climbing || mStablePath)
+            updateFlags = 0;
+        mPathFinder.update(playerPos, climbing ? 10.f : kWaypointTolerance,
             mConversationApproach ? conversationTolerance : kArrivalDistance, updateFlags, bounds, flags);
 
         // The pathfinder reports the path is complete but the tight arrival
@@ -2924,6 +3107,15 @@ namespace MWAccessibility
             // is within activation range and arrival fires. When snapping found
             // nothing (mEffectiveTarget == rawEnd) this is identical to before.
             constexpr float kMaxFinalApproach = 700.0f; // ~10 m
+            if (retryPartialWalk(player.isInCell() && player.getCell()->isExterior(), mFinalApproach, trueDist,
+                    mPartialRetries))
+            {
+                // A streaming tile boundary can temporarily end a valid route.
+                ++mPartialRetries;
+                mPartialWait = 2.f;
+                mTimeSinceMove = mTimeSinceProgress = mTimeInOscBubble = 0.f;
+                return;
+            }
             if (!mFinalApproach && trueDist <= kMaxFinalApproach)
             {
                 mFinalApproach = true;

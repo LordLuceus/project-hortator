@@ -17,6 +17,23 @@ For a short stock check, run the two directions of the main quest walk.
 python scripts/autowalk/collision/run.py --cases andrano-skull andrano-exit --configs off1
 ```
 
+### Bank regressions
+
+These optional cases require Tamriel Rebuilt. The stair door starts shut. Run
+both directions with the counter closed, then raise the bar during setup.
+Add `--walk` to check the same approaches at walking speed.
+
+```powershell
+python scripts/autowalk/collision/run.py --cases bank-entrance-renee bank-renee-exit --configs off0 off1
+python scripts/autowalk/collision/run.py --cases bank-entrance-renee bank-renee-exit --configs off0 off1 --open-door bar
+python scripts/autowalk/collision/run.py --cases bank-entrance-accius bank-entrance-marlena bank-locked-cell bank-activate-above --configs off0
+```
+
+The last command checks dialogue, a locked cell and an activation through a
+solid floor. The expected results for the last two are `unreachable` and `blocked`.
+
+### Full comparison
+
 For all six configurations, pass the path to the unpacked JammingsOff folder or directly to the
 `Jammings off(v1.1)\ver1.0(only_Xnif_files)\Data Files` directory. Exclude the optional animation,
 background and menu packages.

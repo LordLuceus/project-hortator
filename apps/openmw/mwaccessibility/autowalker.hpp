@@ -267,6 +267,8 @@ namespace MWAccessibility
         // worse than a brief pause followed by a correct route.
         bool mAwaitingNavMesh = false;
         float mNavMeshWaitTime = 0.0f;
+        float mPartialWait = 0.f;
+        unsigned mPartialRetries = 0;
 
         // Set when the current route came from the hand-authored pathgrid
         // fallback (rebuildPath adopted it because the navmesh route fell short
@@ -396,6 +398,9 @@ namespace MWAccessibility
         float mRecoveryTimer = 0.0f;
         int mRecoveryAttempts = 0;
         float mRecoveryDir = 1.0f;
+        bool tryBypass(const MWWorld::Ptr& player, const osg::Vec3f& position);
+        std::deque<osg::Vec3f> mBypass;
+        float mBypassTime = 0.f;
 
         // Step-charge maneuver. A step just above the engine's 34-unit auto-step
         // limit routes fine (Recast allows it) but the physics stepper won't lift
@@ -468,6 +473,7 @@ namespace MWAccessibility
         // backward and suppress stuck/recovery logic (we are deliberately not
         // progressing). 0 == not backing off.
         float mDoorBackoffTimer = 0.0f;
+        float mDoorWait = 0.f;
         // Throttle for the proactive on-approach door probe (a raycast every
         // frame is wasteful, and re-activating a door that is already swinging
         // would toggle it shut again). Counts down; the probe runs at 0.

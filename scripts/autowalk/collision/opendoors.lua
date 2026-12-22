@@ -1,3 +1,4 @@
+local util = require('openmw.util')
 local world = require('openmw.world')
 local types = require('openmw.types')
 local doors = {}
@@ -27,6 +28,26 @@ return {engineHandlers = {onUpdate = function(dt)
     t = t + dt
     local player = world.players[1]
     if checked or t < 0.7 or not player or not player.cell then return end
+    if doorSetup == 'bar' then
+        if not started and t >= 2.2 then
+            started = true
+            for _, gate in ipairs(player.cell:getAll(types.Activator)) do
+                if gate.recordId:lower() == 't_imp_furnr_bardoor_01' then
+                    gate:activateBy(player)
+                    doors[#doors + 1] = gate
+                end
+            end
+        elseif t >= 4.5 then
+            for _, gate in ipairs(doors) do
+                -- The raised panel tilts past vertical. Check its orientation after the script runs.
+                if math.abs((gate.rotation * util.vector3(0, 0, 1)).z) < 0.5 then
+                    print('Collision open bar door', gate.position)
+                end
+            end
+            checked = true
+        end
+        return
+    end
     if not started then
         started = true
         for _, door in ipairs(player.cell:getAll(types.Door)) do

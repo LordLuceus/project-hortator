@@ -113,6 +113,51 @@ namespace MWAccessibility
         return true;
     }
 
+    bool alignPassageJump(const MWPhysics::RayCastingInterface& physics, WalkBlockage& passage,
+        const osg::Vec3f& halfExtents)
+    {
+        const auto& dir = passage.mDirection;
+        const osg::Vec3f side(dir.y(), -dir.x(), 0);
+        const float radius = std::max(halfExtents.x(), halfExtents.y());
+        const int mask = MWPhysics::CollisionType_World | MWPhysics::CollisionType_Door;
+        // A tight centre line may be a poor fit for the corners of a box.
+        // Prefer spare clearance at shoulder height, then at takeoff and landing.
+        int best = -10;
+        const auto centre = passage.mCentre;
+        for (float scale : { 0.f, 0.8f, -0.8f, 1.25f, -1.25f })
+        {
+            auto candidate = passage;
+            candidate.mCentre = centre + side * (scale * radius);
+            if (!canJumpPassage(physics, candidate, halfExtents))
+                continue;
+            const auto body = candidate.mCentre + osg::Vec3f(0, 0, 40);
+            const auto chest = candidate.mCentre + osg::Vec3f(0, 0, 76.f + 1.5f * radius);
+            int score = 0;
+            if (!physics.castSphere(chest - dir * 90.f, chest + dir * 90.f, radius * 1.5f, mask).mHit)
+                score += 4;
+            if (!physics.castSphere(body - dir * 150.f, body - dir * 105.f, radius + 4.f, mask).mHit)
+                ++score;
+            if (!physics.castSphere(body + dir * 105.f, body + dir * 150.f, radius + 4.f, mask).mHit)
+                ++score;
+            // A standing actor can block the box corners just beyond a gap,
+            // even though the centre line and the jump itself are clear.
+            for (float edge : { -radius, 0.f, radius })
+            {
+                const auto p = body + side * edge;
+                if (physics.castRay(p - dir * 175.f, p + dir * 175.f, MWPhysics::CollisionType_Actor).mHit)
+                    score -= 2;
+            }
+            if (score > best)
+            {
+                best = score;
+                passage = candidate;
+            }
+            if (best == 6)
+                break;
+        }
+        return best > -10;
+    }
+
     bool isWalkRouteBlocked(MWBase::World& world, const MWWorld::Ptr& player, const MWWorld::Ptr& target,
         const DetourNavigator::AgentBounds& bounds, DetourNavigator::Flags flags, const std::deque<osg::Vec3f>& path,
         WalkBlockage& blockage)

@@ -4,6 +4,22 @@ A running log of screen-reader accessibility features added to this OpenMW fork.
 Newest changes are listed first. (OpenMW's own engine changelog lives in
 `CHANGELOG.md`.)
 
+## 2026-12-22 — Auto-walk and scanner fixes
+
+- **Stairs and ledges.** Auto-walk follows turns more closely on steep climbs
+  and keeps the route between floors on spiral stairs. It also checks for
+  navigation data for your character's collision size when you enter a cell.
+- **Doors and narrow passages.** Auto-walk gives swinging doors time to open
+  and can sidestep an open door that still blocks the route. It checks room
+  for a jump on both sides of a low obstacle and can open a closed bar on the
+  way through a counter.
+- **Talking across counters.** Auto-walk looks for a spot where you can speak
+  to a character from your side of the counter.
+- **Recessed doors.** The scanner can recognize a visible door within reach
+  even when its frame gets in the way of the collision check.
+- **Outdoor routes.** If the first part of a long route ends while the next
+  area is loading, auto-walk pauses and tries again.
+
 ## 2026-12-20 — Auto-walk and scanner fixes
 
 - **Doors on other floors.** Auto-walk now uses the door's height when

@@ -44,6 +44,10 @@ namespace MWAccessibility
     bool canJumpPassage(const MWPhysics::RayCastingInterface& physics, const WalkBlockage& passage,
         const osg::Vec3f& halfExtents);
 
+    // Prefer a line with extra room at shoulder height and at both ends of a jump.
+    bool alignPassageJump(const MWPhysics::RayCastingInterface& physics, WalkBlockage& passage,
+        const osg::Vec3f& halfExtents);
+
     bool isWalkRouteBlocked(MWBase::World& world, const MWWorld::Ptr& player, const MWWorld::Ptr& target,
         const DetourNavigator::AgentBounds& bounds, DetourNavigator::Flags flags, const std::deque<osg::Vec3f>& path,
         WalkBlockage& blockage);

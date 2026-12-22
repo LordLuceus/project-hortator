@@ -857,6 +857,7 @@ namespace MWWorld
         mRendering.enableTerrain(cell.isExterior(), cell.getCell()->getWorldSpace());
 
         MWWorld::Ptr old = mWorld.getPlayerPtr();
+        const auto oldBounds = mWorld.getPathfindingAgentBounds(old);
         mWorld.getPlayer().setCell(&cell);
 
         MWWorld::Ptr player = mWorld.getPlayerPtr();
@@ -879,6 +880,16 @@ namespace MWWorld
         MWBase::Environment::get().getWindowManager()->watchActor(player);
 
         mPhysics->updatePtr(old, player);
+
+        // Interiors use the physical body, exteriors use the configured default.
+        // Transfer the player's registration even when no other actor shares it.
+        const auto newBounds = mWorld.getPathfindingAgentBounds(player);
+        if (newBounds != oldBounds)
+        {
+            mNavigator.removeAgent(oldBounds);
+            if (!mNavigator.addAgent(newBounds))
+                Log(Debug::Warning) << "Player agent bounds are not supported by navigator: " << newBounds;
+        }
 
         mWorld.adjustSky();
 

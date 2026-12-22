@@ -58,8 +58,11 @@ DOOR_RETURNS = {
 }
 RUIN = {"mzahnch-up": 0, "mzahnch-down": math.pi}
 STAIRS = {"lighthouse-stand": math.pi, "pelagiad-last": 2.0063}
+BANK = dict.fromkeys(("bank-entrance-renee", "bank-renee-exit", "bank-entrance-accius",
+                      "bank-entrance-marlena", "bank-locked-cell", "bank-activate-above"), 0)
 LOWER_CASES = {"andrano-lower", "andrano-lower-return", "andrano-lower-skull", "andrano-lower-west"}
 DOOR_CASES = {
+    "bar": {"bank-entrance-renee", "bank-renee-exit"},
     "chapel": {"andrano-chapel", "andrano-chapel-return", "andrano-chapel-skull"},
     "lower": LOWER_CASES,
     "junction": {*LOWER_CASES, "andrano-skull", "andrano-exit"},
@@ -217,7 +220,7 @@ def main():
     parser.add_argument("--mod", type=Path, help="JammingsOff package root or the mesh-only Data Files directory")
     parser.add_argument("--engine", type=Path, default=DEFAULT_ENGINE)
     parser.add_argument("--output", type=Path, default=ROOT / "build-autowalk")
-    headings = {**HEADINGS, **HALL, **GALLERY, **DOOR_RETURNS, **RUIN, **STAIRS}
+    headings = {**HEADINGS, **HALL, **GALLERY, **DOOR_RETURNS, **RUIN, **STAIRS, **BANK}
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument("--cases", nargs="+", choices=headings, metavar="NAME", default=list(HEADINGS),
                            help="route names (defaults to the 29 comparison routes)")
@@ -234,7 +237,7 @@ def main():
     doors.add_argument("--open-pit", action="store_const", const="pit", dest="open_doors",
                        help="open both doors before the Andrano pit routes")
     doors.add_argument("--open-door", choices=DOOR_CASES, dest="open_doors",
-                       help="open one selected Andrano door during setup")
+                       help="open one selected door during setup")
     parser.add_argument("--visible", action="store_true", help="show the game window on Windows")
     args = parser.parse_args()
     engine = args.engine.resolve()
@@ -253,6 +256,8 @@ def main():
         routes = {}
         for name in args.cases:
             directory = BASE / "routes" if name in HEADINGS else BASE.parent / "mw19"
+            if name in BANK and name != "bank-renee-exit":
+                directory = BASE.parent
             routes[name] = read_route(directory / f"{name}.json")
     except (OSError, ValueError, OverflowError) as error:
         parser.error(str(error))
