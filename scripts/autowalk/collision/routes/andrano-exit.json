@@ -1,0 +1,8 @@
+{
+  "cell": "Andrano Ancestral Tomb",
+  "start": [2561, 4504, 13249],
+  "kind": "door",
+  "record": "in_velothismall_ndoor_01",
+  "target": [1180, 7616, 14528],
+  "timeout": 90
+}

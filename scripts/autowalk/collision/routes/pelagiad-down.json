@@ -1,0 +1,7 @@
+{
+  "cell": "Pelagiad, Guard Tower",
+  "start": [161, -387, 1],
+  "kind": "point",
+  "target": [491, -389, -767],
+  "timeout": 60
+}

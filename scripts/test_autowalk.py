@@ -46,12 +46,12 @@ def read_route(path):
     return route
 
 
-def run_route(engine, profile, route, visible):
+def run_route(engine, profile, route, visible, *, config="", settings="", fps_limit=60):
     profile.mkdir()
     (profile / "route.json").write_text(json.dumps(route, indent=2), encoding="utf-8")
-    (profile / "openmw.cfg").write_text("", encoding="utf-8")
+    (profile / "openmw.cfg").write_text(config, encoding="utf-8")
     (profile / "settings.cfg").write_text(
-        "[Video]\nwindow mode = 2\nresolution x = 800\nresolution y = 600\nframerate limit = 60\n",
+        f"[Video]\nwindow mode = 2\nresolution x = 800\nresolution y = 600\nframerate limit = {fps_limit}\n" + settings,
         encoding="utf-8",
     )
     command = [engine, "--config", profile, "--user-data", profile, "--no-sound", "--no-grab",

@@ -1,0 +1,8 @@
+{
+  "cell": "Addamasartus",
+  "start": [-520, 3630, -544],
+  "kind": "door",
+  "record": "ex_cave_door_01",
+  "target": [1277.463, 840.515, 479.034],
+  "timeout": 75
+}

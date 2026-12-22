@@ -1,0 +1,8 @@
+{
+  "cell": "Andrano Ancestral Tomb",
+  "start": [1032, 5753, 13761],
+  "kind": "object",
+  "record": "chest_Andrano00",
+  "target": [1723, 7001, 13651],
+  "timeout": 60
+}

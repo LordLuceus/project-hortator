@@ -1,0 +1,8 @@
+{
+  "cell": "Samarys Ancestral Tomb",
+  "start": [773, 496, 1],
+  "kind": "door",
+  "record": "in_velothismall_ndoor_01",
+  "target": [-2420, 928, 256],
+  "timeout": 60
+}

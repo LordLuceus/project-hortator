@@ -1,0 +1,7 @@
+{
+  "cell": "Balmora",
+  "start": [-20100, -12960, 183],
+  "kind": "point",
+  "target": [-18400, -12960, 181],
+  "timeout": 60
+}

@@ -556,6 +556,11 @@ stuck. The next section is what to do when that happens.
 A few things that aren't strictly part of the mod, but make the game far smoother
 to play blind.
 
+- **If auto-walk gets stuck while running, try walking.** Slowing down can help
+  you make a tight turn or get through a door that swings toward you. With
+  "always run" on, restart auto-walk with **Shift + Enter** and keep holding
+  your run key (**Shift** by default) to walk. Release it once you're past the
+  tricky spot to resume running.
 - **Get reliable Levitation as early as you can — it is the single most useful
   thing you can carry.** Vertical movement is where blind play is hardest:
   navigation routes you around the ground floor well, but it can't fly you up to a
@@ -588,7 +593,8 @@ first one fixes it most of the time:
 
 1. **Just start auto-walk again.** Re-issuing it (**Shift + Enter**) forces a
    fresh route against the now more-complete navigation mesh. This alone resolves
-   most stuck situations.
+   most stuck situations. If you got stuck while running, try the same route
+   at [walking speed](#tips-and-tricks).
 2. **Wait a few seconds, then try again.** If you've only just entered an area,
    the navigation mesh may still be building. Standing still for a moment lets it
    catch up, then a fresh auto-walk routes cleanly.

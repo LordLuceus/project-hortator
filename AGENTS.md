@@ -42,6 +42,14 @@ cmake --build build --target openmw components-tests openmw-tests
 
 Use C++20, four spaces per indentation level, and the 120-column limit in `.clang-format`. Follow neighboring code for names such as `WorldManager`, `getWorld`, and `mWorld`. Use lowercase filenames for `.cpp` and `.hpp` pairs. CI uses `clang-format-14`. Avoid unrelated formatting changes.
 
+## Autowalk and Navigation
+
+Fix the underlying navigation problem so the same solution works across the base game and mods.
+Use specific routes from bug reports as reproductions and regression tests. Never hard-code cell names,
+record IDs, coordinates, waypoints or per-route exceptions in navigation logic to make a particular trip pass.
+Base decisions on general conditions such as geometry, clearance, door state and movement progress.
+Verify the fix on the reported route and a different route that exercises the same behavior.
+
 ## Testing
 
 Add Google Test regressions under `apps/components_tests/`, `apps/openmw_tests/`, or `apps/opencs_tests/`. Register new files in the suite's `CMakeLists.txt`. Follow local patterns such as `testcompressedbsafile.cpp` and `TEST(CompressedBSAFileTest, shouldHandleEmpty)`.

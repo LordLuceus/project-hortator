@@ -1,0 +1,8 @@
+{
+  "cell": "Seyda Neen, Lighthouse",
+  "start": [-72, -44, -800],
+  "kind": "door",
+  "record": "Ex_De_Shack_Door",
+  "target": [201.738, 50.978, -96],
+  "timeout": 60
+}

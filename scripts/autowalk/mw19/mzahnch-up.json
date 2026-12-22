@@ -1,0 +1,8 @@
+{
+  "cell": "Mzahnch",
+  "start": [3136, -96, -127],
+  "kind": "door",
+  "record": "door_dwrv_load00",
+  "target": [3519.258, 3562.59, 736],
+  "timeout": 90
+}

@@ -1,0 +1,8 @@
+{
+  "cell": "Arkngthand, Hall of Centrifuge",
+  "start": [-1632, 2448, 609],
+  "kind": "door",
+  "record": "door_dwrv_load00",
+  "target": [-802.727, 3896.437, 1640.019],
+  "timeout": 90
+}

@@ -1,0 +1,8 @@
+{
+  "cell": "Samarys Ancestral Tomb",
+  "start": [-2272, 992, 257],
+  "kind": "object",
+  "record": "chest_tomb_large00",
+  "target": [1164.468, 337.314, 23.054],
+  "timeout": 60
+}

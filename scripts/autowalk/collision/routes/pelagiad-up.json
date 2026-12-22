@@ -1,0 +1,8 @@
+{
+  "cell": "Pelagiad, Guard Tower",
+  "start": [491, -389, -767],
+  "kind": "door",
+  "record": "in_impsmall_trapdoor_01a",
+  "target": [256, -384, 128],
+  "timeout": 60
+}

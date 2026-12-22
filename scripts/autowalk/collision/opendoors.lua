@@ -1,0 +1,48 @@
+local world = require('openmw.world')
+local types = require('openmw.types')
+local doors = {}
+local t = 0
+local started = false
+local checked = false
+
+-- Door pivots in Andrano. Two rooms share the same x and y on different floors.
+local pivots = {
+    pit = {{2752, 6908, 14016}, {2880, 6148, 14016}},
+    chapel = {{3196, 5568, 13248}},
+    lower = {{1600, 6404, 13632}},
+    junction = {{1088, 5636, 13760}},
+    skull = {{2624, 4868, 13248}},
+}
+
+local function matches(p)
+    for _, q in ipairs(pivots[doorSetup]) do
+        if math.abs(p.x - q[1]) < 2 and math.abs(p.y - q[2]) < 2 and math.abs(p.z - q[3]) < 2 then
+            return true
+        end
+    end
+    return false
+end
+
+return {engineHandlers = {onUpdate = function(dt)
+    t = t + dt
+    local player = world.players[1]
+    if checked or t < 0.7 or not player or not player.cell then return end
+    if not started then
+        started = true
+        for _, door in ipairs(player.cell:getAll(types.Door)) do
+            if matches(door.position) then
+                door:activateBy(player)
+                doors[#doors + 1] = door
+            end
+        end
+    elseif t >= 4.5 then
+        for _, door in ipairs(doors) do
+            local yaw = door.rotation:getYaw()
+            local alignment = doorSetup == 'chapel' and math.sin(yaw) or math.cos(yaw)
+            if math.abs(alignment) > 0.999 then
+                print('Collision open ' .. doorSetup .. ' door', door.position)
+            end
+        end
+        checked = true
+    end
+end}}

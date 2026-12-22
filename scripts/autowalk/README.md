@@ -9,6 +9,11 @@ python scripts/test_autowalk.py --visible --repeat 2 scripts/autowalk/bank-exit.
 ```
 
 The Balmora example uses Morrowind content. The bank and Ebon Tower dungeon routes require Tamriel Rebuilt.
+The [MW-19 collision comparison](mw19/README.md) includes the Arkngthand descent, two return starts and
+the bank return from Renee. Those routes need additional setup and are outside the example list below.
+The [extended collision suite](collision/README.md) compares all six setups in five ancestral tombs
+including Andrano, Addamasartus cave, two staircases, a bridge and a cross-country walk. Its runner supplies
+the character, cleared dungeons and collision settings in disposable profiles.
 Pass multiple files to run them in order. To run every example in PowerShell, use
 
 ```powershell
@@ -49,8 +54,9 @@ The log's `rawEnd` can be a point on the mesh, far from that placement.
   `tolerance` (default 64 units) in three dimensions. Tolerance checks the outcome without changing steering.
 - **talk** walks to an NPC and attempts scanner activation from the actual arrival position.
   Dialogue must open before the overall timeout. The Accius and Marlena routes start at the bank
-  entrance and test conversation across the counter. The Renee route requires a running jump
-  over the counter followed by a walk downstairs and successful dialogue.
+  entrance and test conversation across the counter. The Renee route tests crossing the counter,
+  walking downstairs and opening dialogue. A running jump can clear the closed Bar Door. A smaller
+  collision mesh can allow a direct walk when the Bar Door is open.
 - **toggle** checks a scripted Bar Door from a stationary position. The scanner must read it as closed,
   activate it, observe it open, activate it again and observe it closed before the timeout.
 - **activate** attempts scanner activation from the settled start without walking. It selects a reference
