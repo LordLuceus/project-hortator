@@ -2,6 +2,8 @@
 #define OPENMW_MWACCESSIBILITY_WALKREACHABILITY_H
 
 #include <deque>
+#include <functional>
+#include <optional>
 
 #include <components/detournavigator/agentbounds.hpp>
 #include <components/detournavigator/flags.hpp>
@@ -27,11 +29,35 @@ namespace MWAccessibility
             None,
             Locked,
             Trapped,
-            Narrow
+            Narrow,
+            Unsafe,
+            Obstacle,
+            Shore,
+            Hazard
         };
         Type mType = Type::None;
         osg::Vec3f mCentre;
         osg::Vec3f mDirection;
+    };
+
+    // Check the physical surface independently of navmesh projections and authored links.
+    struct WalkSurface
+    {
+        const MWPhysics::RayCastingInterface& mPhysics;
+        osg::Vec3f mHalf;
+        std::function<bool(const osg::Vec3f&)> mDeepWater;
+
+        std::optional<osg::Vec3f> step(const osg::Vec3f& from, const osg::Vec3f& to, bool clearance) const;
+        std::optional<osg::Vec3f> follow(const osg::Vec3f& from, const osg::Vec3f& to) const;
+        bool connects(const osg::Vec3f& from, const osg::Vec3f& to, bool clearance = true) const;
+        std::optional<osg::Vec3f> shore(const osg::Vec3f& start, const osg::Vec3f& goal) const;
+        bool canHopOntoStep(const osg::Vec3f& pos, const osg::Vec3f& goal, const osg::Vec3f& facing, float jump) const;
+        // How long to hold this heading through the jump and any runout,
+        // or no value if the body could hit an obstacle or miss safe footing.
+        std::optional<float> safeJumpDuration(
+            const osg::Vec3f& start, const osg::Vec3f& direction, float speed, float jump, float driveTime = 0.f) const;
+        std::deque<osg::Vec3f> detour(const osg::Vec3f& start, const osg::Vec3f& end,
+            const std::function<bool(const osg::Vec3f&)>& reached) const;
     };
 
     bool isClosedWalkDoor(const MWWorld::Ptr& door);

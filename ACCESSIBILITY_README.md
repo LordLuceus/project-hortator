@@ -426,16 +426,12 @@ A few details worth knowing:
   "Lava", "Acid", "Fire" and so on; where it can't, you'll hear "Hazard" rather
   than a meaningless internal id.
 
-This is a warning system, not a barrier: nothing stops you walking into lava if
-you choose to. Auto-walk doesn't plan around damaging terrain either, but it does
-notice when it has walked you into some — it stops, pulls you back to safe
-ground, and says *"Path crosses a hazard"* — so the warnings above are your
-advance notice, and that is the safety net behind them.
-
-Two things to know about that net. It waits until you have actually lost some
-health (around ten points) before it acts, so expect to be hurt a little rather
-than not at all; and it stays out of the way while something is fighting you,
-since yanking you backwards mid-combat would be worse than the damage.
+Terrain warnings leave you in control. Auto-walk can still take you into
+damaging terrain. If you lose about ten health points in a burst outside
+combat, it stops and returns you to recent safe ground if it has recorded
+any. You'll hear *“Path crosses a hazard. Auto-walk returned you to safe
+ground.”* If you enter damaging water from land, the check continues while
+you surface, swim to shore and climb out. It can't undo damage already taken.
 
 ### Roads and foyadas (experimental)
 
@@ -455,8 +451,9 @@ not on the distant destination. Ordinary non-road targets keep their existing
 controls. No configuration or separate mod-specific setup is needed.
 
 The route is planned before you select it. Turns and junctions follow that
-plan instead of whichever branch happens to be straightest. Joining accepts
-a nearby walkable point rather than insisting on an exact road-tile centre.
+plan instead of whichever branch happens to be straightest. If the centre
+of a road tile is blocked, auto-walk looks for a connected spot nearby
+where you can join or continue along the road.
 Roughly every 150 metres you hear the destination and distance travelled.
 Your movement keys cancel, including between route sections. Starting another
 walk or engaging lock-on also stops the old route.
@@ -515,6 +512,30 @@ to steer through. It looks for another way through before telling you what
 blocks the route. You can still select a locked door itself, walk up to it,
 and unlock or disarm it before trying your original target again.
 
+Map notes and **Locations** give auto-walk a spot on the map. It looks for
+a walkable approach there, even when the ground is higher or lower than
+your starting point.
+
+**Mark** and **Back** remember the height of the saved spot. If you're
+directly above or below it, auto-walk looks for a route to the right
+floor. It can finish beside the saved spot on that floor. For people and
+objects, it checks that you can reach them before announcing arrival.
+
+On stairs and ramps, auto-walk follows the turns between floors. If a
+raised step catches your feet, it checks the landing before trying a short
+hop. If it backs up for a running jump, it lines up first and holds its
+heading through the landing. It stops if there isn't room to land and
+continue safely. It steers around open door panels and looks for room to step clear
+of swinging doors. If someone blocks a narrow gap and a sidestep won't
+get you past, auto-walk tells you who's in the way and tries to slip by.
+
+On the way to a land target, auto-walk looks for a route over supported
+ground, including docks and bridges. If you're already swimming, it tries
+to surface and reach a nearby bank or ramp, then resumes the trip. If it
+can't find a way ashore or stops making progress, it says so and gives you
+back control **while you're still in the water**. You can still select an
+underwater target for a swim.
+
 If you hear **“Jumping a low obstacle,”** auto-walk has found room for a
 running jump. It respects your usual run setting on the approach and runs
 for takeoff. If you hear that a narrow passage blocks the route, you may
@@ -539,8 +560,11 @@ side.
   default), and the other way round if you have "always run" switched on in
   Controls. Holding the run key does not cancel the walk, so you can speed up and
   slow down freely along the way.
-- On arrival it announces "Arrived at *name*." If it can't get all the way there,
-  it stops, turns to face the target, and tells you how far short it is (and
+- On arrival it announces "Arrived at *name*." A person or object must be
+  within reach, even when you're directly above or below it. If auto-walk
+  can't find a safe route to that level, it stops and tells you. If it
+  reaches the end of a route just short of the target, it turns to face
+  the target and tells you how far short it is (and
   whether the target is above or below you) so you can finish on foot — the audio
   beacon (**Ctrl + Enter**) is the easiest way to find the last stretch by ear.
 

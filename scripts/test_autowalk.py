@@ -28,18 +28,20 @@ def read_route(path):
         raise ValueError(f"{path}: unknown fields {sorted(extra)}")
     if not isinstance(route["cell"], str) or not route["cell"].strip() or "\0" in route["cell"]:
         raise ValueError(f"{path}: expected a named start cell")
-    if route["kind"] not in ("door", "object", "point", "activate", "talk", "toggle"):
-        raise ValueError(f"{path}: kind must be door, object, point, activate, talk or toggle")
-    refusal = "blocked" if route["kind"] == "activate" else "unreachable"
-    if route.get("expect", "pass") not in ("pass", refusal):
-        raise ValueError(f"{path}: expect must be pass or {refusal}")
-    if "record" in route and (route["kind"] == "point" or not isinstance(route["record"], str)
+    if route["kind"] not in ("door", "object", "point", "nearby", "map", "road", "activate", "talk", "toggle"):
+        raise ValueError(f"{path}: kind must be door, object, point, nearby, map, road, activate, talk or toggle")
+    outcomes = ("pass", "blocked") if route["kind"] == "activate" else ("pass", "unreachable", "safe-stop")
+    if route.get("expect", "pass") not in outcomes:
+        raise ValueError(f"{path}: expect must be one of {', '.join(outcomes)}")
+    if "record" in route and (route["kind"] in ("point", "nearby", "map", "road") or not isinstance(route["record"], str)
                               or not route["record"].strip()):
         raise ValueError(f"{path}: record must be a nonempty door or object ID")
     for key in ("start", "target"):
         xyz = route[key]
         if not isinstance(xyz, list) or len(xyz) != 3 or not all(number(v) and abs(v) <= 1e8 for v in xyz):
             raise ValueError(f"{path}: {key} must be [x, y, z] in world units")
+    if route["kind"] == "road" and any(v % 512 != 256 for v in route["target"][:2]):
+        raise ValueError(f"{path}: road target must be a tile centre")
     for key, limit in (("timeout", 3600), ("tolerance", 8192)):
         if key in route and not (number(route[key]) and 0 < route[key] <= limit):
             raise ValueError(f"{path}: {key} must be positive and at most {limit}")

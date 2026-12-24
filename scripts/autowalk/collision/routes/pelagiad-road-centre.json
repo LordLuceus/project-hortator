@@ -1,0 +1,7 @@
+{
+  "cell": "Pelagiad",
+  "start": [-66, -64583, 342],
+  "kind": "road",
+  "target": [256, -64256, 264],
+  "timeout": 20
+}

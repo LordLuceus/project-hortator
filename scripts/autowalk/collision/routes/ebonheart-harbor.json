@@ -1,0 +1,9 @@
+{
+  "cell": "Old Ebonheart, Docks",
+  "start": [57875.5, -145943, 261.122],
+  "target": [60104, -146418, 711],
+  "kind": "door",
+  "tolerance": 3,
+  "timeout": 180,
+  "expect": "unreachable"
+}

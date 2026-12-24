@@ -1,0 +1,9 @@
+{
+  "cell": "Vivec, Temple",
+  "start": [33872.1, -97429.5, 577],
+  "kind": "talk",
+  "record": "alvela saram",
+  "target": [31763.87, -101349.28, 3322.96],
+  "timeout": 200,
+  "expect": "unreachable"
+}

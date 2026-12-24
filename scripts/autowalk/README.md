@@ -47,12 +47,22 @@ The log's `rawEnd` can be a point on the mesh, far from that placement.
 ```
 
 - **door** selects a door. **object** also accepts NPCs and other enabled references.
-  Exactly one reference in the player's cell must match the authored position within
-  `tolerance` (default 2 units). The optional `record` narrows the search by base record ID.
+  Exactly one reference in the player's interior or the currently loaded exterior cells must match
+  the authored position within `tolerance` (default 2 units). The optional `record` narrows the search by base record ID.
   Arrival must put the player within the scanner's activation range. The runner does not activate the target.
 - **point** walks to exact waypoint coordinates. Omit `record`. Arrival must also fall within
   `tolerance` (default 64 units) in three dimensions. Tolerance checks the outcome without changing steering.
+- **nearby** uses a saved position like Mark or Back. Omit `record`. The harness checks that
+  the final height is within 48 units of the stored Z. The horizontal check uses `tolerance`
+  (default 64 units), so a route can allow an offset approach without accepting another floor.
+  See the [stacked-floor tests](collision/README.md#waypoints-and-road-checkpoints).
+- **map** uses the settled player's elevation as a placeholder, like a map note or a discovered location.
+  Arrival checks horizontal distance against `tolerance` (default 64 units). Omit `record`.
+- **road** takes an exterior road tile centre, with X and Y each 256 units past a multiple of 512.
+  The harness gets the terrain height there and checks arrival against the scanner's road checkpoint
+  radius (384 units). Omit `record`. The collision tests include a [blocked centre](collision/README.md#waypoints-and-road-checkpoints).
 - **talk** walks to an NPC and attempts scanner activation from the actual arrival position.
+  For a target in a neighboring exterior cell, see the [Vivec descent cases](collision/README.md#vivec-descent).
   Dialogue must open before the overall timeout. The Accius and Marlena routes start at the bank
   entrance and test conversation across the counter. The Renee route tests crossing the counter,
   walking downstairs and opening dialogue. A running jump can clear the closed Bar Door. A smaller
@@ -64,11 +74,11 @@ The log's `rawEnd` can be a point on the mesh, far from that placement.
   must dispatch activation, even if a lock prevents opening. Set `expect` to `blocked` to require a
   solid obstruction within activation range. The `bank-activate-*.json` examples cover a jail door from
   two floors and conversation across a counter.
-- **expect** defaults to `pass`. For walking routes, set it to `unreachable` to require rejection before moving.
-  A missing reference, failed path build, later stall or timeout will still fail that test.
-  This status describes the automatic route from this starting position. It makes no claim about
-  manual movement or later changes to the world. The locked room and locked cell examples test
-  refusal to cross a locked door. The jail door itself must remain approachable.
+- **expect** defaults to `pass`. For walking routes, `unreachable` requires a route refusal before moving.
+  Use `safe-stop` when a replan fails after movement or when recovery finds no safe move or exit from water.
+  A missing reference, generic stall or timeout fails both checks. The collision suite checks the trace
+  for damage and other hazards independently. The locked room and locked cell examples test refusal
+  to cross a locked door. The jail door itself must remain approachable.
 - **timeout** limits walking or waiting for dialogue in seconds (default 60, maximum 3600). A separate wall-clock
   limit of 90 seconds plus twice the timeout covers startup, menus, hangs and shutdown.
 
@@ -85,9 +95,16 @@ It leaves each profile there for inspection. Old run directories can be removed 
 
 - `summary.json` contains each route's expected and actual status, elapsed seconds after settling and engine exit code.
 - Each profile contains the submitted `route.json`, `result.txt`, `openmw.log`, `process.log` and
-  `trace.csv` with position, activity and arrival samples roughly every half second and at completion.
+  `trace.csv` with samples every 0.1 seconds on the ground, every 0.025 seconds in the air (subject to
+  the frame rate), on changes in ground contact and at completion. A jump input starts two seconds of
+  sampling every frame so the trace shows the actual takeoff, landing and runout. It records position,
+  walk activity, arrival, ground contact, swimming, submersion, health, fatigue, breath remaining,
+  jump input, forward and sideways movement, yaw, requested run (`run`), actual stance (`running`)
+  and requested yaw change (`turn`). After a safety arrest the harness waits a quarter second and
+  samples again to check where the player settled.
 - `missing-target` or `ambiguous-target` means the selector needs adjustment. `stopped` means the walk
   ended without arrival. `out-of-reach` or `outside-tolerance` means the independent arrival check failed.
+  `wrong-level` means the walker reported arrival at a saved position outside the allowed height range.
   `no-dialogue` means NPC activation was dispatched but dialogue did not open.
   `timeout` is a walk deadline. `process-timeout` means the game did not exit within the wall-clock limit.
 

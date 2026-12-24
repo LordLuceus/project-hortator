@@ -4,6 +4,35 @@ A running log of screen-reader accessibility features added to this OpenMW fork.
 Newest changes are listed first. (OpenMW's own engine changelog lives in
 `CHANGELOG.md`.)
 
+## 2026-12-24 — Safer auto-walk routes
+
+- **Mark and Back.** Auto-walk now checks the saved height when choosing
+  where to stop. It no longer announces arrival while you're on another
+  floor directly above or below the saved spot.
+- **Stairs and doorways.** Auto-walk avoids doubling back into obstacles
+  when a stair route retraces your steps and the way ahead is clear. It
+  also finishes turning in a tight doorway before moving forward.
+- **Docks and bridges.** Auto-walk checks the ground under shortcuts and
+  looks for a way around deep water, gaps and steep drops. If it gets stuck,
+  it checks the space for a sidestep or a jump before moving. For a running
+  jump up a step, it lines up first and holds that direction through landing.
+  It stops if the jump would take you over an edge.
+- **Getting out of the water.** If you're swimming on a trip to a land target,
+  auto-walk surfaces and looks for a nearby way ashore. It tells you if it
+  can't find one. If you enter damaging water from land, it keeps checking
+  for health loss while you surface and climb out. You can still select a
+  destination in the water.
+- **Map notes, Locations and roads.** Auto-walk can reach map pins uphill
+  or downhill and use a nearby clear spot when a road tile's centre is blocked.
+- **Stairs and ramps.** Auto-walk follows turns between levels more closely.
+  If you slide against a raised step, it can try a short hop after checking
+  the landing. It checks that you can reach the person or object before
+  announcing arrival and tells you if it can't find a safe route to that level.
+- **Doors and narrow passages.** Auto-walk steps out of the way of a
+  swinging door and steers around open panels. It checks for headroom
+  under arches, detects repeated turns in a doorway and notices when a
+  person blocks one side of the passage.
+
 ## 2026-12-22 — Auto-walk and scanner fixes
 
 - **Stairs and ledges.** Auto-walk follows turns more closely on steep climbs

@@ -2,26 +2,30 @@
 #include "walkreachability.hpp"
 #include "walktarget.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <deque>
+#include <functional>
 #include <limits>
 #include <numbers>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <components/accessibility/accessibilitymanager.hpp>
 #include <components/debug/debuglog.hpp>
 #include <components/detournavigator/agentbounds.hpp>
-#include <components/detournavigator/flags.hpp>
 #include <components/detournavigator/areatype.hpp>
+#include <components/detournavigator/flags.hpp>
 #include <components/detournavigator/navigatorutils.hpp>
 #include <components/detournavigator/stats.hpp>
 #include <components/esm/util.hpp>
 #include <components/esm3/loadcell.hpp>
 #include <components/esm3/loadmgef.hpp>
 #include <components/esm3/loadskil.hpp>
+#include <components/misc/constants.hpp>
 
 #include "../mwbase/environment.hpp"
 #include "../mwbase/luamanager.hpp"
@@ -31,6 +35,7 @@
 
 #include "../mwmechanics/creaturestats.hpp"
 #include "../mwmechanics/movement.hpp"
+#include "../mwmechanics/npcstats.hpp"
 #include "../mwmechanics/pathfinding.hpp"
 #include "../mwmechanics/pathgrid.hpp"
 
@@ -42,6 +47,7 @@
 #include "../mwworld/cellref.hpp"
 #include "../mwworld/cellstore.hpp"
 #include "../mwworld/class.hpp"
+#include "../mwworld/doorstate.hpp"
 #include "../mwworld/esmstore.hpp"
 #include "../mwworld/player.hpp"
 #include "../mwworld/ptr.hpp"
@@ -52,12 +58,8 @@
 
 namespace
 {
-    // Arrival is measured as horizontal distance to the target. The
-    // engine's iMaxActivateDist is ~192 units (within which the player
-    // can activate an object), but for "auto-walk arrived" we want to
-    // be obviously close -- about an arm's reach. 48 units (~ half a
-    // metre in MW scale) means the player is essentially standing on
-    // top of the target.
+    // Prefer a close approach. Actors and objects also require a clear
+    // activation path. Exact waypoints use all three coordinates.
     constexpr float kArrivalDistance = 48.0f;
     constexpr float kWaypointTolerance = 32.0f;
     constexpr float kRepathInterval = 1.0f; // seconds
@@ -158,16 +160,11 @@ namespace
     // well short we rebuild on the pathgrid instead. Confirmed in Arkngthand:
     // navmesh ended 630-780u short while the pathgrid reached within ~60u.
     //
-    // kPathgridFallbackShortfall: how far short (horizontally) the navmesh route
-    // must end before we bother consulting the pathgrid. Comfortably above the
-    // arrival distance and normal off-mesh snap gaps so we DON'T disturb the many
-    // legit partial routes (e.g. a door up on a raised terrace we can reach the
-    // foot of) that the navmesh handles fine -- those keep their navmesh route.
+    // Keep the distance heuristic for swimming and flying. A walker's
+    // ability to interact is checked separately, including on adjacent floors.
     constexpr float kPathgridFallbackShortfall = 160.0f;
-    // kPathgridFallbackImprovement: only ADOPT the pathgrid route if it ends at
-    // least this much closer to the target than the navmesh route did. Protects
-    // against swapping a decent navmesh stub for an equally-short (or worse)
-    // pathgrid one in cells where the pathgrid also can't reach.
+    // Compare partial alternatives only when they materially improve the
+    // approach. A land route still needs a traversable link into reach.
     constexpr float kPathgridFallbackImprovement = 96.0f;
 
     // Stuck-detection tuning.
@@ -319,31 +316,11 @@ namespace
     // catches a genuine wedge, not slow turning. ~30 u/s is well under a walk.
     constexpr float kMinMoveSpeed = 30.0f;
 
-    // Stuck-recovery tuning. Rather than abort the moment we detect we're
-    // wedged, we try a few short "wiggle" manoeuvres first: jump while
-    // sidestepping (alternating left/right each attempt), which frees the
-    // collision capsule from the small lips, door frames, and stair edges that
-    // cause most snags. Only after kMaxRecoveryAttempts fail do we give up.
-    constexpr float kRecoveryDuration = 0.6f; // seconds per wiggle
-    // Raised from 3: a single NPC blocking a narrow doorway often takes several
-    // sidesteps to get around (and the NPC may itself be shuffling), so we give
-    // the stronger, direction-aware wiggle more chances before declaring defeat.
+    // A recovery step or jump needs space for the predicted landing.
+    constexpr float kRecoveryDuration = 0.6f;
     constexpr int kMaxRecoveryAttempts = 6;
 
-    // Step-charge tuning. The navmesh (Recast) treats a step as walkable if it's
-    // within its climb hack, but the physics stepper only auto-lifts the actor
-    // over risers up to sStepSizeUp (34 units). A step between ~34 and a mountable
-    // height therefore routes fine yet physically stops the walker dead from a
-    // standstill: heading is dead-on, thrust is full, but z never rises (seen at a
-    // raised Wolverine Hall door, wpDz ~137 up a short flight, wedged at the base).
-    // Neither the sideways recovery wiggle (slides ALONG the step) NOR a jump in
-    // place (pogos -- clearing a step needs horizontal MOMENTUM, not just height)
-    // fixes it. What works, proven by hand, is a running start: back off a few
-    // metres, then charge. We detect the signature with a forward raycast probe (a
-    // hit near the feet that CLEARS at knee height = a surmountable step ahead)
-    // plus near-zero speed and an above-us waypoint, then run the back-off/charge
-    // maneuver below. It fires BEFORE the stuck-timeout so a flight of steps is
-    // taken with a run-up rather than after a wedge.
+    // Detect a genuine lip before trying a standing hop or a run-up.
     constexpr float kStepChargeProbeFeet = 8.0f; // ray height that should HIT the riser
     constexpr float kStepChargeProbeKnee = 40.0f; // ray height that should be CLEAR above it
     constexpr float kStepChargeProbeReach = 60.0f; // how far ahead to probe (units)
@@ -365,11 +342,7 @@ namespace
     // (or the timeout trips, so we never reverse forever into a hazard).
     constexpr float kStepChargeBackDist = 220.0f; // ~3.1 m of run-up room
     constexpr float kStepChargeBackTimeout = 1.5f; // seconds max reversing
-    // Charge: sprint forward until we've climbed clear of the step (z gain) or the
-    // timeout trips (then we re-evaluate: still wedged => another attempt).
-    constexpr float kStepChargeRiseDone = 45.0f; // z gain that counts as "mounted"
-    constexpr float kStepChargeTimeout = 2.0f; // seconds max charging
-    constexpr float kStepHopCooldown = 0.4f; // min seconds between contact-hops
+    constexpr float kStepChargeTimeout = 2.f; // maximum time to line up for takeoff
     constexpr int kStepChargeMaxAttempts = 3; // cycles before deferring to stuck logic
 
     // Recovery-wiggle squeeze tuning. When wedged we now probe both sides and
@@ -480,13 +453,268 @@ namespace
     // exactly where auto-walk fall deaths come from.
     constexpr float kDropWarn = 350.0f;
 
-    DetourNavigator::Flags playerNavigatorFlags()
+    std::optional<float> waterLevelAt(const MWWorld::Ptr& player, const osg::Vec3f& p)
     {
-        // The player is treated as a walker that can swim and open
-        // doors. Including Flag_usePathgrid lets the pathfinder fall
-        // back to ESM3 pathgrid nodes in interiors where navmesh
-        // coverage may be incomplete (which is exactly the Census
-        // Office / Seyda Neen prison ship case).
+        // Water surface height at a world point. Interiors use the player's
+        // current cell (a route on the loaded mesh won't leave it); exteriors
+        // resolve the cell the point falls in, since a long route crosses
+        // several cells with different water levels (the sea vs an inland pool).
+        // nullopt when that cell has no water at all.
+        const auto* playerCell = player.getCell()->getCell();
+        if (!playerCell->isExterior())
+        {
+            if (!playerCell->hasWater())
+                return std::nullopt;
+            return player.getCell()->getWaterLevel();
+        }
+        const auto worldspace = playerCell->getWorldSpace();
+        const ESM::ExteriorCellLocation loc = ESM::positionToExteriorCellLocation(p.x(), p.y(), worldspace);
+        try
+        {
+            const MWWorld::CellStore& store
+                = MWBase::Environment::get().getWorldModel()->getExterior(loc, /*forceLoad=*/false);
+            if (!store.getCell()->hasWater())
+                return std::nullopt;
+            return store.getWaterLevel();
+        }
+        catch (const std::exception&)
+        {
+            return std::nullopt;
+        }
+    }
+
+    MWAccessibility::WalkSurface walkSurface(MWBase::World& world, const MWWorld::Ptr& player)
+    {
+        const auto half = world.getHalfExtents(player);
+        const float swimDepth = 2 * world.getHalfExtents(player, true).z()
+            * world.getStore().get<ESM::GameSetting>().find("fSwimHeightScale")->mValue.getFloat();
+        return { *world.getRayCasting(), half, [player, swimDepth](const osg::Vec3f& p) {
+                    const auto water = waterLevelAt(player, p);
+                    return water && p.z() + swimDepth < *water + 10.f;
+                } };
+    }
+
+    // Physics keeps a door in Opening when its next rotation would push
+    // through an actor. Find a supported spot outside the sweep on our side.
+    std::deque<osg::Vec3f> clearDoorSwing(
+        MWBase::World& world, const MWWorld::Ptr& player, const MWWorld::Ptr& door, const osg::Vec3f& position)
+    {
+        const auto hinge = door.getRefData().getPosition().asVec3();
+        const auto half = world.getHalfExtents(door);
+        const auto surface = walkSurface(world, player);
+        const float reach = 2 * std::max(half.x(), half.y()) * door.getCellRef().getScale()
+            + std::max(surface.mHalf.x(), surface.mHalf.y()) + 6.f;
+        auto away = position - hinge;
+        away.z() = 0;
+        const float distance = away.normalize();
+        if (distance < 1.f || distance >= reach)
+            return {};
+        return surface.detour(position, position + away * (reach - distance), [&](const osg::Vec3f& p) {
+            const auto offset = p - hinge;
+            return offset * away > 0 && std::hypot(offset.x(), offset.y()) >= reach;
+        });
+    }
+
+    // Shallow polys can skirt swimming depth. Replace the whole low stretch
+    // between supported anchors so that a later replan cannot cut across it.
+    bool avoidDeepWater(const MWAccessibility::WalkSurface& surface, const osg::Vec3f& start,
+        MWMechanics::PathFinder& route, bool& stable)
+    {
+        const auto tooDeep = [&](const osg::Vec3f& p) { return surface.mDeepWater(p - osg::Vec3f(0, 0, 20)); };
+        const auto& path = route.getPath();
+        auto from = start;
+        MWMechanics::PathFinder corrected;
+        for (std::size_t i = 0; i < path.size(); ++i)
+        {
+            if (tooDeep(path[i]))
+            {
+                while (i < path.size() && tooDeep(path[i]))
+                    ++i;
+                if (i == path.size() || surface.mDeepWater(from))
+                    return false;
+                const auto bypass = surface.detour(from, path[i],
+                    [&](const osg::Vec3f& p) { return (p - path[i]).length() < 45.f && surface.connects(p, path[i]); });
+                if (bypass.empty())
+                    return false;
+                for (const auto& point : bypass)
+                    corrected.addPointToPath(point);
+                stable = true;
+            }
+            corrected.addPointToPath(path[i]);
+            from = path[i];
+        }
+        route = std::move(corrected);
+        return true;
+    }
+
+    // A projected destination can be behind a door frame or inside an
+    // obstacle. Look back along the route for a supported approach.
+    std::optional<osg::Vec3f> trimToReach(const MWAccessibility::WalkSurface& surface, const osg::Vec3f& start,
+        MWMechanics::PathFinder& route, float range, const std::function<bool(const osg::Vec3f&)>& reachable)
+    {
+        const auto& points = route.getPath();
+        for (std::size_t end = points.size(); end > 0 && range > 0.f; --end)
+        {
+            const auto& last = points[end - 1];
+            auto back = (end == 1 ? start : points[end - 2]) - last;
+            const float length = std::min(back.normalize(), range);
+            range -= length;
+            const int count = static_cast<int>(std::ceil(length / 16.f));
+            for (int i = 1; i <= count; ++i)
+            {
+                const auto p = last + back * (length * i / count);
+                const auto floor = surface.step(p, p, true);
+                if (!floor || !reachable(*floor))
+                    continue;
+
+                MWMechanics::PathFinder shorter;
+                for (std::size_t j = 0; j + 1 < end; ++j)
+                    shorter.addPointToPath(points[j]);
+                shorter.addPointToPath(*floor);
+                route = std::move(shorter);
+                return floor;
+            }
+        }
+        return std::nullopt;
+    }
+
+    // A lower floor can continue underneath a raised tread. Verify the
+    // approach, a short hop and the rest of the ramp separately, so the
+    // player never aims through the underside of a staircase.
+    std::optional<osg::Vec3f> raisedLanding(
+        const MWAccessibility::WalkSurface& surface, const osg::Vec3f& from, const osg::Vec3f& to, float jump)
+    {
+        auto forward = to - from;
+        const float rise = forward.z();
+        forward.z() = 0.f;
+        const float length = forward.normalize();
+        const float radius = std::max(surface.mHalf.x(), surface.mHalf.y());
+        if (radius <= 0.f || jump <= 0.f || rise < Constants::sStepSizeUp || length > 850.f || length < 3 * radius)
+            return std::nullopt;
+        const osg::Vec3f right(forward.y(), -forward.x(), 0.f);
+        for (float back = 0.f; back <= 4 * radius && back + 3 * radius < length; back += 0.5f * radius)
+        {
+            for (float side : { 0.f, -0.5f, 0.5f, -1.f, 1.f, -1.5f, 1.5f })
+            {
+                const auto probe
+                    = to - forward * back + right * (side * radius) - osg::Vec3f(0, 0, rise * back / length);
+                const auto landing = surface.step(probe, probe, false);
+                if (!landing || landing->z() < from.z() + Constants::sStepSizeUp)
+                    continue;
+                auto direction = *landing - from;
+                direction.z() = 0.f;
+                direction.normalize();
+                const auto takeoff = *landing - direction * (3.f * radius);
+                const auto floor = surface.follow(from, takeoff);
+                if (!floor || !surface.canHopOntoStep(*floor, *landing, direction, jump))
+                    continue;
+                const auto end = surface.follow(*landing, to);
+                if (end && std::abs(end->z() - to.z()) <= Constants::sStepSizeUp)
+                    return landing;
+            }
+        }
+        return std::nullopt;
+    }
+
+    MWMechanics::PathFinder checkedPathgrid(const MWAccessibility::WalkSurface& surface, const osg::Vec3f& start,
+        const std::deque<osg::Vec3f>& points, const std::function<bool(const osg::Vec3f&)>& reachable, float jump)
+    {
+        const auto half = surface.mHalf;
+        const float radius = std::max(half.x(), half.y());
+        const auto& physics = surface.mPhysics;
+        constexpr int mask
+            = MWPhysics::CollisionType_World | MWPhysics::CollisionType_HeightMap | MWPhysics::CollisionType_Door;
+        MWMechanics::PathFinder result;
+        auto from = start;
+        for (std::size_t i = 0; i < points.size(); ++i)
+        {
+            const bool last = i + 1 == points.size();
+            const auto& point = points[i];
+            if (reachable(from))
+            {
+                // Leave a margin for waypoint tolerance at the edge of reach.
+                auto further = point - from;
+                if (further.normalize() > 24.f)
+                {
+                    const auto extra = surface.follow(from, from + further * 24.f);
+                    if (extra && reachable(*extra))
+                        result.addPointToPath(*extra);
+                }
+                if (!result.isPathConstructed())
+                    result.addPointToPath(from);
+                return result;
+            }
+            if (i > 0 && !last)
+            {
+                const auto offset = MWAccessibility::uphillTurnOffset(points[i - 1], point, points[i + 1], radius);
+                if (offset.length2() > 0.f)
+                {
+                    const auto ahead = point + offset;
+                    const osg::Vec3f up(0, 0, half.z() + radius);
+                    const auto floor = physics.castRay(ahead + up, ahead - osg::Vec3f(0, 0, 12), mask);
+                    if (floor.mHit && floor.mHitNormal.z() > 0.65f && floor.mHitPos.z() < points[i + 1].z()
+                        && !physics.castSphere(point + up, ahead + up, radius, mask).mHit)
+                    {
+                        // A wider turn can run past the edge of a landing.
+                        // Keep the original tread if the extra room is absent.
+                        if (const auto extended = surface.follow(from, floor.mHitPos))
+                        {
+                            from = *extended;
+                            result.addPointToPath(from);
+                            continue;
+                        }
+                    }
+                }
+            }
+            auto floor = surface.follow(from, point);
+            if (!last && (!floor || point.z() - floor->z() > Constants::sStepSizeUp))
+            {
+                if (const auto step = raisedLanding(surface, from, point, jump))
+                {
+                    Log(Debug::Info) << "[a11y] autowalk raised landing " << step->x() << "," << step->y() << ","
+                                     << step->z();
+                    floor = surface.follow(*step, point);
+                    if (floor && (*step - *floor).length2() > 1.f)
+                        result.addPointToPath(*step);
+                }
+            }
+            if (floor && (!last || reachable(*floor)))
+            {
+                from = *floor;
+                result.addPointToPath(from);
+                continue;
+            }
+
+            // Repair a short break locally, including an obstructed final
+            // segment. The last point must be an actual interaction spot.
+            if ((point - from).length() > 850.f)
+                return {};
+            const auto around = surface.detour(from, point, [&](const osg::Vec3f& p) {
+                if (reachable(p))
+                    return true;
+                return !last && std::hypot(p.x() - point.x(), p.y() - point.y()) < radius
+                    && std::abs(p.z() - point.z()) < half.z();
+            });
+            if (around.empty())
+            {
+                Log(Debug::Info) << "[a11y] autowalk rejected unsupported link " << i << " of " << points.size()
+                                 << " jump=" << jump << " from " << from.x() << "," << from.y() << "," << from.z()
+                                 << " to " << point.x() << "," << point.y() << "," << point.z();
+                return {};
+            }
+            for (const auto& waypoint : around)
+                result.addPointToPath(waypoint);
+            from = around.back();
+        }
+        return result;
+    }
+
+    DetourNavigator::Flags playerNavigatorFlags(bool landOnly = false)
+    {
+        // Keep authored links out of the primary land route. They may cross a
+        // gap between independent surfaces and need physical validation first.
+        if (landOnly)
+            return DetourNavigator::Flag_walk | DetourNavigator::Flag_openDoor;
         return DetourNavigator::Flag_walk | DetourNavigator::Flag_swim
             | DetourNavigator::Flag_openDoor | DetourNavigator::Flag_usePathgrid;
     }
@@ -551,6 +779,14 @@ namespace MWAccessibility
     {
         switch (mBlockage.mType)
         {
+            case WalkBlockage::Type::Unsafe:
+                return name + ". #{Interface:AutoWalkUnsafe}";
+            case WalkBlockage::Type::Obstacle:
+                return name + ". #{Interface:AutoWalkObstacle}";
+            case WalkBlockage::Type::Hazard:
+                return name + ". #{Interface:AutoWalkHazard}";
+            case WalkBlockage::Type::Shore:
+                return name + ". #{Interface:AutoWalkShore}";
             case WalkBlockage::Type::Locked:
                 return name + ". #{Interface:AutoWalkLocked}";
             case WalkBlockage::Type::Trapped:
@@ -568,13 +804,14 @@ namespace MWAccessibility
             return false;
         mTarget = target;
         mHasPtrTarget = true;
-        mExactArrival = false; // object targets always accept the snapped proxy
+        mWaypointKind = WaypointKind::Nearby; // Scanner checks the actual object from the arrival position.
         // Clear the arrival latch and any silent-arrival request from the
         // previous walk. Done at START, deliberately NOT in resetProgress():
         // cancel() calls resetProgress(), and arrival calls cancel(), so
         // clearing it there wiped the very flag arrival had just set -- a
         // chained road walk then saw "did not arrive" and stopped after one leg.
         mArrivedCleanly = false;
+        mShoreAttempts = 0;
         mUnreachable = false;
         mBlockage = {};
         mSilentArrival = false;
@@ -603,14 +840,15 @@ namespace MWAccessibility
         return true;
     }
 
-    bool AutoWalker::start(const osg::Vec3f& target, const std::string& name, bool exactArrival)
+    bool AutoWalker::start(const osg::Vec3f& target, const std::string& name, WaypointKind kind)
     {
         mTarget = MWWorld::Ptr();
         mTargetPos = target;
         mHasPtrTarget = false;
-        mExactArrival = exactArrival;
+        mWaypointKind = kind;
         // See the Ptr overload: cleared at start, not in resetProgress().
         mArrivedCleanly = false;
+        mShoreAttempts = 0;
         mUnreachable = false;
         mBlockage = {};
         mSilentArrival = false;
@@ -761,14 +999,21 @@ namespace MWAccessibility
         const osg::Vec3f chest = playerPos + osg::Vec3f(0.0f, 0.0f, 32.0f);
         const osg::Vec3f to = chest + forward * kBlockerProbeLen;
 
-        // Hit-test ONLY actors here: we specifically want to know whether a
-        // person is the blocker (vs a wall we genuinely can't pass), since only
-        // then is "ask them to move" the right message.
-        const std::vector<MWWorld::ConstPtr> ignore{ player };
-        const MWPhysics::RayCastingResult res
-            = rayCasting->castRay(chest, to, ignore, {}, MWPhysics::CollisionType_Actor);
-        if (res.mHit && !res.mHitObject.isEmpty() && res.mHitObject.getClass().isActor())
-            return res.mHitObject;
+        // A shoulder can be pinned between a person and a wall while the
+        // centre ray passes through a sliver of empty space. Check the full
+        // width, stopping each probe at the first solid obstruction.
+        const auto half = world->getHalfExtents(player);
+        const auto side = osg::Vec3f(forward.y(), -forward.x(), 0) * std::max(half.x(), half.y());
+        const int mask = MWPhysics::CollisionType_Actor | MWPhysics::CollisionType_World
+            | MWPhysics::CollisionType_HeightMap | MWPhysics::CollisionType_Door;
+        for (const float scale : { 0.f, 0.9f, -0.9f })
+        {
+            const auto offset = side * scale;
+            const auto hit = rayCasting->castRay(chest + offset, to + offset, { player }, {}, mask);
+            if (hit.mHit && !hit.mHitObject.isEmpty() && hit.mHitObject != mTarget
+                && hit.mHitObject.getClass().isActor())
+                return hit.mHitObject;
+        }
         return MWWorld::Ptr();
     }
 
@@ -1090,13 +1335,14 @@ namespace MWAccessibility
         mPhasingActor = MWWorld::Ptr();
     }
 
-    void AutoWalker::resetProgress()
+    void AutoWalker::resetLeg()
     {
         mFinalApproach = false;
         mTimeSinceRepath = 0.0f;
         mPartialWait = mDoorWait = 0.f;
         mBypass.clear();
         mPartialRetries = 0;
+        mLeavingWater = false;
         // Clear any deferred-start hold: a fresh walk re-probes the navmesh
         // itself, and a stale flag here would silently freeze the new walk.
         mAwaitingNavMesh = false;
@@ -1115,16 +1361,19 @@ namespace MWAccessibility
                 mLastPos = player.getRefData().getPosition().asVec3();
         }
         mOscAnchor = mLastPos;
+        mRecoveryOrigin = mLastPos;
         mTimeInOscBubble = 0.0f;
         mTimeSinceMove = 0.0f;
         mRecoveryTimer = 0.0f;
         mRecoveryAttempts = 0;
-        mRecoveryDir = 1.0f;
+        mRecoveryDir = 0.f;
+        mLastHeading = {};
+        mReversals = 0;
+        mRecoveryJump = false;
         mDoorBackoffTimer = 0.0f;
         mStepChargePhase = StepCharge::None;
         mStepChargeTimer = 0.0f;
         mStepChargeAttempts = 0;
-        mStepHopCooldown = 0.0f;
         mSeekingShaft = false;
         mShaftSearchTimer = 0.0f;
         mReportedShaftBlocked = false;
@@ -1140,10 +1389,15 @@ namespace MWAccessibility
         mJumpTime = 0.f;
         mMovingTargetStuckTime = 0.0f;
         mAnnouncedTargetMoving = false;
+        mHasPrevZ = false;
+        mFallTime = 0.f;
+    }
+
+    void AutoWalker::resetProgress()
+    {
+        resetLeg();
         mSafeTrail.clear();
         mWalkClock = 0.0f;
-        mHasPrevZ = false;
-        mFallTime = 0.0f;
         mHasPrevHealth = false;
         mHazardDamage = 0.0f;
         mHazardGrace = 0.0f;
@@ -1179,7 +1433,7 @@ namespace MWAccessibility
         mNavMeshWaitTime = 0.0f;
         mTarget = MWWorld::Ptr();
         mHasPtrTarget = true;
-        mExactArrival = false;
+        mWaypointKind = WaypointKind::Nearby;
         mDoorScanCooldown = 0.0f;
         mLastOpenedDoor = MWWorld::Ptr();
         mLastOpenedDoorTimer = 0.0f;
@@ -1278,7 +1532,35 @@ namespace MWAccessibility
         mFallArrestEnabled = false;
 
         DetourNavigator::AgentBounds bounds = world->getPathfindingAgentBounds(player);
-        DetourNavigator::Flags flags = playerNavigatorFlags();
+        const bool map = !mHasPtrTarget && mWaypointKind == WaypointKind::Map;
+        const bool road = !mHasPtrTarget && mWaypointKind == WaypointKind::Road;
+        // A map's placeholder height and the terrain under a bridge do
+        // not request a swim. Keep intentional underwater positions distinct.
+        mLandRoute = !world->isFlying(player) && world->getRayCasting() && player.isInCell()
+            && (map || road || !walkSurface(*world, player).mDeepWater(rawEnd));
+        const auto flags = playerNavigatorFlags(mLandRoute);
+        if (mLandRoute && world->isSwimming(player))
+        {
+            mPathFinder.clearPath();
+            return true;
+        }
+        if (!mLandRoute && world->isSwimming(player) && !world->isFlying(player) && world->getRayCasting()
+            && (rawEnd - start).length() < 512.f)
+        {
+            // A swim polygon represents the surface, even for an underwater
+            // destination. Preserve the requested depth on an unobstructed leg.
+            const auto half = world->getHalfExtents(player);
+            const osg::Vec3f up(0, 0, half.z());
+            constexpr int mask
+                = MWPhysics::CollisionType_World | MWPhysics::CollisionType_HeightMap | MWPhysics::CollisionType_Door;
+            if (!world->getRayCasting()->castSphere(start + up, rawEnd + up, std::max(half.x(), half.y()), mask).mHit)
+            {
+                mStablePath = true;
+                mEffectiveTarget = rawEnd;
+                mPathFinder.buildStraightPath(rawEnd);
+                return true;
+            }
+        }
         DetourNavigator::AreaCosts costs = defaultAreaCosts();
         DetourNavigator::Navigator* navigator = world->getNavigator();
         // PathFinder can synthesize a straight route for an unregistered agent.
@@ -1301,7 +1583,7 @@ namespace MWAccessibility
         const float horizToTarget = std::sqrt(
             (rawEnd.x() - start.x()) * (rawEnd.x() - start.x()) + (rawEnd.y() - start.y()) * (rawEnd.y() - start.y()));
         mProgressive = false;
-        if (navigator && horizToTarget > kProgressiveDistance)
+        if (navigator && !mHasPtrTarget && horizToTarget > kProgressiveDistance)
         {
             const std::optional<osg::Vec3f> carrot
                 = DetourNavigator::raycast(*navigator, bounds, start, rawEnd, flags);
@@ -1322,8 +1604,16 @@ namespace MWAccessibility
                     mFallArrestEnabled = true;
                     mEffectiveTarget = *carrot;
                     mPathFinder.clearPath();
-                    mPathFinder.buildPath(player, start, *carrot, MWMechanics::PathgridGraph::sEmpty, bounds, flags,
-                        costs, /*endTolerance=*/kArrivalDistance, MWMechanics::PathType::Partial);
+                    mPathFinder.buildPathByNavMesh(
+                        player, start, *carrot, bounds, flags, costs, kArrivalDistance, MWMechanics::PathType::Partial);
+                    if (mLandRoute
+                        && (!mPathFinder.isPathConstructed()
+                            || !avoidDeepWater(walkSurface(*world, player), start, mPathFinder, mStablePath)))
+                    {
+                        mBlockage.mType = WalkBlockage::Type::Unsafe;
+                        mUnreachable = true;
+                        return false;
+                    }
                     if (!mPathFinder.isPathConstructed())
                         mPathFinder.buildStraightPath(*carrot);
                     warnRouteHazards();
@@ -1343,9 +1633,16 @@ namespace MWAccessibility
         bool snappedOk = false;
         if (navigator)
         {
-            const osg::Vec3f searchHalfExtents(kNavMeshSnapRadius, kNavMeshSnapRadius, kNavMeshSnapRadius);
-            const std::optional<osg::Vec3f> snapped = DetourNavigator::findNearestNavMeshPosition(
-                *navigator, bounds, rawEnd, searchHalfExtents, flags);
+            // Project a two-dimensional map pin in a narrow vertical column
+            // first. The player's Z can be far above or below the destination.
+            const float vertical = map ? Constants::CellSizeInUnits : kNavMeshSnapRadius;
+            const auto project = [&](float radius) {
+                return DetourNavigator::findNearestNavMeshPosition(
+                    *navigator, bounds, rawEnd, { radius, radius, vertical }, flags);
+            };
+            auto snapped = map ? project(kArrivalDistance) : std::nullopt;
+            if (!snapped)
+                snapped = project(kNavMeshSnapRadius);
             if (snapped.has_value())
             {
                 end = *snapped;
@@ -1355,49 +1652,169 @@ namespace MWAccessibility
         mEffectiveTarget = end;
 
         mPathFinder.clearPath();
-        // Build the navmesh path with PathType::Partial. This is crucial for
-        // targets that aren't fully reachable -- e.g. a door up on a raised
-        // terrace, where Detour can route you up the stairs to the building but
-        // not onto the door's exact (often off-mesh, elevated) position. With
-        // PathType::Full the engine DISCARDS such a partial route entirely and
-        // we fall back to a straight line that just walks the player into the
-        // wall below the target. Partial accepts the route as far as the
-        // navmesh reaches; we then close the final gap via the arrival /
-        // vertical-gap checks in onFrame. buildPath still falls back to the
-        // pathgrid, then to a straight line, if no navmesh path exists at all.
-        mPathFinder.buildPath(player, start, end,
-            MWMechanics::PathgridGraph::sEmpty, bounds, flags, costs,
-            /*endTolerance=*/kArrivalDistance,
-            MWMechanics::PathType::Partial);
-
+        // A missing path is different from a direct path. Keep the two separate
+        // until we can test the actual support between the endpoints.
+        mPathFinder.buildPathByNavMesh(
+            player, start, end, bounds, flags, costs, kArrivalDistance, MWMechanics::PathType::Partial);
+        const bool waitingForTiles
+            = mLandRoute && player.getCell()->isExterior() && (!snappedOk || !mPathFinder.isPathConstructed());
+        if (mLandRoute && !avoidDeepWater(walkSurface(*world, player), start, mPathFinder, mStablePath))
+            mPathFinder.clearPath();
         const bool navPathOk = mPathFinder.isPathConstructed();
-        if (navPathOk && player.isInCell() && !player.getCell()->isExterior()
-            && std::abs(start.z() - end.z()) > kVerticalGapNotable)
+        if (navPathOk && mLandRoute && std::abs(start.z() - end.z()) > kVerticalGapNotable)
             mStablePath = true;
 
         // How far short of the true target does the navmesh route end? A large
         // value means the route stopped well before the goal -- typically the lip
         // of a navmesh island in a multi-level interior (steep Dwemer stairs that
         // Recast won't connect), where a hand-authored pathgrid does cross.
-        auto horizShortfall = [&](const osg::Vec3f& pathEnd) {
+        auto shortfall = [&](const osg::Vec3f& pathEnd) {
+            if (mLandRoute && !map && !road)
+                return (rawEnd - pathEnd).length();
             return std::sqrt((rawEnd.x() - pathEnd.x()) * (rawEnd.x() - pathEnd.x())
                 + (rawEnd.y() - pathEnd.y()) * (rawEnd.y() - pathEnd.y()));
         };
-        const float navShortfall = navPathOk && !mPathFinder.getPath().empty()
-            ? horizShortfall(mPathFinder.getPath().back())
-            : std::numeric_limits<float>::max();
+        const float navShortfall
+            = navPathOk ? shortfall(mPathFinder.getPath().back()) : std::numeric_limits<float>::max();
 
         // A complete path can still depend on a door we cannot open or an
         // authored connection too narrow for the player. Preserve existing
         // fallbacks for partial paths and targets far off the navigation mesh.
+        // A projection may be on another floor. Try nearby positions on the
+        // target's level and require a complete path and a clear interaction.
+        const auto findApproach = [&]() {
+            if (!navigator || !world->getRayCasting())
+                return false;
+            // Require a continuous walkable surface. Retrying with door or
+            // pathgrid links could silently reuse the very link we rejected.
+            constexpr auto walk = DetourNavigator::Flag_walk;
+            constexpr int samples = 16;
+            const float heading = std::atan2(start.y() - rawEnd.y(), start.x() - rawEnd.x());
+            const float radius = 0.8f * world->getMaxActivationDistance();
+            const osg::Vec3f extent(kArrivalDistance, kArrivalDistance, kArrivalDistance);
+            for (int i = 0; i < samples; ++i)
+            {
+                const int step = i % 2 ? (i + 1) / 2 : -i / 2;
+                const float angle = heading + step * (2.f * std::numbers::pi_v<float> / samples);
+                const auto probe = rawEnd + osg::Vec3f(std::cos(angle), std::sin(angle), 0.f) * radius;
+                const auto spot = DetourNavigator::findNearestNavMeshPosition(*navigator, bounds, probe, extent, walk);
+                if (!spot || Scanner::activationReach(mTarget, *spot) != Scanner::ActivationReach::Clear)
+                    continue;
+                MWMechanics::PathFinder approach;
+                approach.buildPathByNavMesh(
+                    player, start, *spot, bounds, walk, costs, 0.f, MWMechanics::PathType::Full);
+                const auto& path = approach.getPath();
+                if (path.empty() || (path.back() - *spot).length() > 1.f
+                    || !avoidDeepWater(walkSurface(*world, player), start, approach, mStablePath))
+                    continue;
+                mEffectiveTarget = approach.getPath().back();
+                mConversationApproach = true;
+                mPathFinder = std::move(approach);
+                mBlockage = {};
+                mStablePath = true;
+                warnRouteHazards();
+                return true;
+            }
+            return false;
+        };
+
+        const bool checkApproach = initial || mConversationApproach;
+        mConversationApproach = false;
+
+        const auto reachable = [&](const osg::Vec3f& feet) {
+            if (mHasPtrTarget)
+                return Scanner::activationReach(mTarget, feet) == Scanner::ActivationReach::Clear;
+            if (!reachedWalkPoint(
+                    mWaypointKind, feet, rawEnd, end, kArrivalDistance, world->getMaxActivationDistance()))
+                return false;
+            // Accept a nearby endpoint only on walkable ground. The route
+            // must still connect to it, including any direct pathgrid link.
+            return !mLandRoute || mWaypointKind == WaypointKind::Exact
+                || walkSurface(*world, player).step(feet, feet, true).has_value();
+        };
+        bool connected = navPathOk && reachable(mPathFinder.getPath().back());
+        const float approachRange = road ? kRoadTileSize : world->getMaxActivationDistance();
+        if (mLandRoute && navPathOk && !connected && mWaypointKind != WaypointKind::Exact
+            && navShortfall <= 2 * approachRange)
+        {
+            if (const auto spot
+                = trimToReach(walkSurface(*world, player), start, mPathFinder, approachRange, reachable))
+            {
+                Log(Debug::Info) << "[a11y] autowalk trimmed route to a walkable approach";
+                end = mEffectiveTarget = *spot;
+                mStablePath = true;
+                mConversationApproach = mHasPtrTarget;
+                connected = true;
+            }
+        }
+        if (mLandRoute && !connected && mHasPtrTarget && findApproach())
+            return true;
+        if (mLandRoute && !connected && player.getCell()->isExterior())
+        {
+            // The nearest dry polygon can be separated from a dock by a small gap in
+            // the mesh. Search from its edge for a physically connected interaction spot.
+            const auto edge = navPathOk ? mPathFinder.getPath().back() : start;
+            if ((edge - end).length() < 1100.f && std::abs(edge.z() - end.z()) < 512.f)
+            {
+                const auto surface = walkSurface(*world, player);
+                const auto link = surface.detour(edge, end, reachable);
+                if (!link.empty())
+                {
+                    if (!initial)
+                        Log(Debug::Info) << "[a11y] autowalk recovery detour from partial route, " << link.size()
+                                         << " waypoints";
+                    for (const auto& point : link)
+                        mPathFinder.addPointToPath(point);
+                    mEffectiveTarget = link.back();
+                    mFallArrestEnabled = true;
+                    mStablePath = true;
+                    connected = true;
+                    mConversationApproach = mHasPtrTarget;
+                }
+            }
+        }
+
+        // The AI pathfinder can append the destination to a pathgrid, even
+        // when there is no connecting edge. Never rank that endpoint alone.
+        bool usedPathgrid = false;
+        float pgShortfall = -1.f;
+        if (!connected && (mLandRoute || navShortfall > kPathgridFallbackShortfall) && player.isInCell())
+        {
+            const auto* grid = world->getStore().get<ESM::Pathgrid>().search(*player.getCell()->getCell());
+            if (grid && !grid->mPoints.empty())
+            {
+                MWMechanics::PathFinder candidate;
+                candidate.buildPath(player, start, end, MWMechanics::PathgridGraph(*grid), bounds,
+                    flags | DetourNavigator::Flag_usePathgrid, costs, kArrivalDistance, MWMechanics::PathType::Full);
+                if (candidate.isPathConstructed())
+                {
+                    pgShortfall = shortfall(candidate.getPath().back());
+                    // Even a small shortfall can mean a different floor. For land
+                    // trips, require a traversable route into interaction range.
+                    if (mLandRoute)
+                        candidate = checkedPathgrid(walkSurface(*world, player), start, candidate.getPath(), reachable,
+                            world->isSlowFalling(player) ? 0.f : player.getClass().getJump(player));
+                    if (candidate.isPathConstructed()
+                        && (mLandRoute || pgShortfall < navShortfall - kPathgridFallbackImprovement))
+                    {
+                        mPathFinder = std::move(candidate);
+                        mStablePath = true;
+                        mFallArrestEnabled = true;
+                        usedPathgrid = true;
+                    }
+                }
+            }
+        }
+
+        // A validated fallback can still require a door operation or a
+        // planned jump. Check the selected route with all its permitted links.
+        const DetourNavigator::Flags routeFlags = usedPathgrid ? (flags | DetourNavigator::Flag_usePathgrid) : flags;
         const bool npc = mHasPtrTarget && mTarget.getClass().isNpc();
-        if ((initial || mConversationApproach) && snappedOk && !mPathFinder.getPath().empty() && player.isInCell()
-            && player.getCell()->getCell() && !player.getCell()->getCell()->isExterior()
-            && !world->isFlying(player) && !world->isSwimming(player)
-            && (mPathFinder.getPath().back() - end).length() < 1.f
-            && (rawEnd - end).length() < kVerticalGapNotable
-            && (npc || (start - rawEnd).length() > kArrivalDistance)
-            && (isWalkRouteBlocked(*world, player, mTarget, bounds, flags, mPathFinder.getPath(), mBlockage)
+        if (checkApproach && snappedOk && !mPathFinder.getPath().empty() && player.isInCell()
+            && player.getCell()->getCell() && !player.getCell()->getCell()->isExterior() && !world->isFlying(player)
+            && !world->isSwimming(player) && (usedPathgrid || (mPathFinder.getPath().back() - end).length() < 1.f)
+            && (rawEnd - end).length() < kVerticalGapNotable && (npc || (start - rawEnd).length() > kArrivalDistance)
+            && (isWalkRouteBlocked(*world, player, mTarget, bounds, routeFlags, mPathFinder.getPath(), mBlockage)
                 || (npc && std::abs(start.z() - rawEnd.z()) < kVerticalGapNotable)))
         {
             // A blocked route to the NPC's feet may still leave a clear conversation
@@ -1413,40 +1830,14 @@ namespace MWAccessibility
                     return true;
                 }
 
-                // Require a continuous walkable surface. Retrying with door or
-                // pathgrid links could silently reuse the very link we rejected.
-                constexpr auto walk = DetourNavigator::Flag_walk;
-                constexpr int samples = 16;
-                const float heading = std::atan2(start.y() - rawEnd.y(), start.x() - rawEnd.x());
-                const float radius = 0.8f * world->getMaxActivationDistance();
-                const osg::Vec3f extent(kArrivalDistance, kArrivalDistance, kArrivalDistance);
-                for (int i = 0; i < samples; ++i)
-                {
-                    const int step = i % 2 ? (i + 1) / 2 : -i / 2;
-                    const float angle = heading + step * (2.f * std::numbers::pi_v<float> / samples);
-                    const auto probe = rawEnd + osg::Vec3f(std::cos(angle), std::sin(angle), 0.f) * radius;
-                    const auto spot
-                        = DetourNavigator::findNearestNavMeshPosition(*navigator, bounds, probe, extent, walk);
-                    if (!spot)
-                        continue;
-                    MWMechanics::PathFinder approach;
-                    approach.buildPathByNavMesh(
-                        player, start, *spot, bounds, walk, costs, 0.f, MWMechanics::PathType::Full);
-                    const auto& path = approach.getPath();
-                    if (path.empty() || (path.back() - *spot).length() > 1.f
-                        || Scanner::activationReach(mTarget, path.back()) != Scanner::ActivationReach::Clear)
-                        continue;
-                    mEffectiveTarget = path.back();
-                    mPathFinder = std::move(approach);
-                    mBlockage = {};
-                    mStablePath = true;
-                    warnRouteHazards();
+                if ((!mLandRoute || connected) && findApproach())
                     return true;
-                }
                 if (mBlockage.mType == WalkBlockage::Type::None)
                 {
                     mConversationApproach = false;
-                    return true;
+                    if (connected || usedPathgrid)
+                        return true;
+                    mBlockage.mType = WalkBlockage::Type::Unsafe;
                 }
             }
             if (mBlockage.mType == WalkBlockage::Type::Narrow && !mApproachingJump)
@@ -1477,82 +1868,43 @@ namespace MWAccessibility
             mUnreachable = true;
             return false;
         }
-        mConversationApproach = false;
 
-        // PATHGRID FALLBACK: when the navmesh route falls well short, try to reach
-        // the target via the cell's hand-authored pathgrid instead. Built with
-        // PathType::Full so a partial navmesh result is discarded and PathFinder's
-        // built-in pathgrid fallback (which only runs when the navmesh path is
-        // empty) actually fires. We adopt it only if it ends meaningfully closer,
-        // so legit partial navmesh routes (e.g. the foot of a terrace door we can
-        // reach) are left untouched.
-        bool usedPathgrid = false;
-        float pgShortfall = -1.0f;
-        if (navShortfall > kPathgridFallbackShortfall)
+        if (mLandRoute && !connected && !usedPathgrid)
         {
-            MWBase::World* w = MWBase::Environment::get().getWorld();
-            const ESM::Pathgrid* pathgrid = w && player.getCell() && player.getCell()->getCell()
-                ? w->getStore().get<ESM::Pathgrid>().search(*player.getCell()->getCell())
-                : nullptr;
-            if (pathgrid && !pathgrid->mPoints.empty())
+            if ((end - start).length() < 700.f && reachable(end) && walkSurface(*world, player).connects(start, end))
             {
-                const MWMechanics::PathgridGraph graph(*pathgrid);
-                MWMechanics::PathFinder pg;
-                pg.buildPath(player, start, end, graph, bounds, flags, costs,
-                    /*endTolerance=*/kArrivalDistance, MWMechanics::PathType::Full);
-                if (pg.isPathConstructed() && !pg.getPath().empty())
+                mPathFinder.buildStraightPath(end);
+                mFallArrestEnabled = true;
+                mStablePath = true;
+            }
+            else
+            {
+                // A missing destination tile at startup can be temporary. Stay
+                // put during generation, with a bounded wait even if jobs persist.
+                mPathFinder.clearPath();
+                const unsigned retryLimit = waitingForTiles ? 8 : 4;
+                if (navigator && mPartialRetries < retryLimit)
                 {
-                    pgShortfall = horizShortfall(pg.getPath().back());
-                    if (pgShortfall < navShortfall - kPathgridFallbackImprovement)
+                    const auto stats = navigator->getStats();
+                    if (stats.mUpdater.mJobs + stats.mUpdater.mProcessing + stats.mUpdater.mPushed > 0)
                     {
-                        // A pathgrid turn can sit on the very edge of a ramp.
-                        // Extend only over supported ground with room to pass.
-                        const auto& points = pg.getPath();
-                        const auto* physics = world->getRayCasting();
-                        const auto half = world->getHalfExtents(player);
-                        const float radius = std::max(half.x(), half.y());
-                        const int mask = MWPhysics::CollisionType_World | MWPhysics::CollisionType_Door;
-                        mPathFinder.clearPath();
-                        for (std::size_t i = 0; i < points.size(); ++i)
-                        {
-                            auto point = points[i];
-                            if (physics && i > 0 && i + 1 < points.size())
-                            {
-                                const auto offset = uphillTurnOffset(points[i - 1], point, points[i + 1], radius);
-                                if (offset.length2() > 0.f)
-                                {
-                                    const auto ahead = point + offset;
-                                    const osg::Vec3f up(0, 0, half.z() + radius);
-                                    const auto floor = physics->castRay(ahead + up, ahead - osg::Vec3f(0, 0, 12), mask);
-                                    if (floor.mHit && floor.mHitNormal.z() > 0.65f
-                                        && floor.mHitPos.z() < points[i + 1].z()
-                                        && !physics->castSphere(point + up, ahead + up, radius, mask).mHit)
-                                        point = floor.mHitPos;
-                                }
-                            }
-                            mPathFinder.addPointToPath(point);
-                        }
-                        usedPathgrid = true;
-                        // Coarse hand-authored nodes can bridge gaps the navmesh
-                        // would refuse, so arm fall-arrest for a pathgrid route.
-                        mFallArrestEnabled = true;
-                        // Coarse hand-authored route: follow it as-is. Rebuilding
-                        // it every second re-inserts nodes we just passed and, on
-                        // steep stairs, flips the "next" waypoint back across us
-                        // into a backstep oscillation -- so freeze periodic
-                        // re-pathing while we ride this route.
-                        mStablePath = true;
+                        ++mPartialRetries;
+                        mPartialWait = waitingForTiles ? 1.25f : 1.f;
+                        return true;
                     }
                 }
+                Log(Debug::Info) << "[a11y] autowalk rejected disconnected route, navShortfall=" << navShortfall
+                                 << " pgShortfall=" << pgShortfall << " height=" << rawEnd.z() - start.z();
+                mBlockage.mType = WalkBlockage::Type::Unsafe;
+                mUnreachable = true;
+                return false;
             }
         }
 
-        // Last resort: a straight-line path. Won't avoid obstacles but
-        // gives the user *something* to aim at -- they'll hear "Cannot
-        // reach" only when even straight-line fails.
+        // Only free movement (flight or an intentional swim) can use a direct line here.
         if (!mPathFinder.isPathConstructed())
         {
-            if (mPartialRetries > 0)
+            if (mLandRoute || mPartialRetries > 0)
                 return false;
             mPathFinder.buildStraightPath(end);
             // A blind bee-line ignores all geometry and can run straight off a
@@ -1560,14 +1912,26 @@ namespace MWAccessibility
             mFallArrestEnabled = true;
         }
 
+        if (mLandRoute && !mHasPtrTarget && mWaypointKind != WaypointKind::Exact)
+            mEffectiveTarget = mPathFinder.getPath().back();
+
         // Skip a coarse pathgrid point just behind us on a staircase without
         // dropping the turns of a route that doubles back on itself.
         while (mPathFinder.getPath().size() > 1)
         {
             const auto& path = mPathFinder.getPath();
+            std::size_t next = 1;
             if (!passedWalkWaypoint(start, path[0], path[1], 2 * kWaypointTolerance))
+            {
+                if (!mLandRoute || !usedPathgrid || path.size() < 3
+                    || !retracesWalkStart(start, path[0], path[1], path[2], kWaypointTolerance))
+                    break;
+                next = 2;
+            }
+            if (mLandRoute && mStablePath && !walkSurface(*world, player).connects(start, path[next]))
                 break;
-            mPathFinder.popFrontPoint();
+            for (std::size_t i = 0; i < next; ++i)
+                mPathFinder.popFrontPoint();
         }
 
         // [a11y] DIAGNOSTIC (temporary): multi-level navmesh-island bug. Logs the
@@ -1620,34 +1984,6 @@ namespace MWAccessibility
         const MWWorld::Cell* playerCell = player.getCell()->getCell();
         const bool exterior = playerCell->isExterior();
         const ESM::RefId worldspace = playerCell->getWorldSpace();
-
-        // Water surface height at a world point. Interiors use the player's
-        // current cell (a route on the loaded mesh won't leave it); exteriors
-        // resolve the cell the point falls in, since a long route crosses
-        // several cells with different water levels (the sea vs an inland pool).
-        // nullopt when that cell has no water at all.
-        auto waterLevelAt = [&](const osg::Vec3f& p) -> std::optional<float> {
-            if (!exterior)
-            {
-                if (!playerCell->hasWater())
-                    return std::nullopt;
-                return player.getCell()->getWaterLevel();
-            }
-            const ESM::ExteriorCellLocation loc
-                = ESM::positionToExteriorCellLocation(p.x(), p.y(), worldspace);
-            try
-            {
-                const MWWorld::CellStore& store
-                    = MWBase::Environment::get().getWorldModel()->getExterior(loc, /*forceLoad=*/false);
-                if (!store.getCell()->hasWater())
-                    return std::nullopt;
-                return store.getWaterLevel();
-            }
-            catch (const std::exception&)
-            {
-                return std::nullopt;
-            }
-        };
 
         // Ground (terrain heightmap) height at a world point -- exteriors only;
         // interiors have no heightmap. This is the HONEST reference for both
@@ -1706,7 +2042,7 @@ namespace MWAccessibility
                 // on a bridge/jetty. The seabed reference is what catches a swim
                 // whose waypoints ride at the surface. Interiors have no terrain,
                 // so fall back to the sample Z for the rare interior pool.
-                if (const std::optional<float> level = waterLevelAt(sample))
+                if (const std::optional<float> level = waterLevelAt(player, sample))
                 {
                     const float seabed = ground.value_or(sample.z());
                     const bool deep = (*level - seabed) >= kWaterDepthWarn;
@@ -1770,11 +2106,11 @@ namespace MWAccessibility
         speakQueued(msg);
     }
 
-    // An open leaf can still cover the approach to a corner. Find the nearest
-    // parallel lane with room for the body, keeping the original route beyond it.
+    // A swung door or steep rock can block one side of the approach.
+    // Find a supported parallel lane and keep the original route beyond it.
     bool AutoWalker::tryBypass(const MWWorld::Ptr& player, const osg::Vec3f& position)
     {
-        if (mPathFinder.getPath().empty() || !player.isInCell() || player.getCell()->isExterior())
+        if (mPathFinder.getPath().empty() || !player.isInCell())
             return false;
         MWBase::World* world = MWBase::Environment::get().getWorld();
         const auto* physics = world->getRayCasting();
@@ -1786,38 +2122,41 @@ namespace MWAccessibility
         if (!physics || distance < radius || !world->isOnGround(player))
             return false;
         const osg::Vec3f side(forward.y(), -forward.x(), 0.f);
-        const int mask = MWPhysics::CollisionType_World | MWPhysics::CollisionType_Door;
+        const int mask
+            = MWPhysics::CollisionType_World | MWPhysics::CollisionType_Door | MWPhysics::CollisionType_HeightMap;
         const osg::Vec3f up(0, 0, 40);
         const auto step = forward * std::min(distance, radius * 3);
+        const auto surface = walkSurface(*world, player);
         const auto clear = [&](const osg::Vec3f& from, const osg::Vec3f& delta) {
             return !physics->castSphere(from + up, from + up + delta, radius * 0.9f, mask).mHit;
         };
-        const auto supported = [&](const osg::Vec3f& p) {
-            const auto floor = physics->castRay(p + up, p - up, MWPhysics::CollisionType_World);
-            return floor.mHit && floor.mHitNormal.z() > 0.7f && std::abs(floor.mHitPos.z() - p.z()) < 24.f;
-        };
-        // A sphere misses a box corner grazing the edge of a doorway.
-        const auto laneClear = [&](const osg::Vec3f& p) {
-            if (!clear(p, step))
-                return false;
+        // Follow the floor on both legs. A level sweep would run into the
+        // rising ground on a ramp or pass over a missing step on a descent.
+        const auto lane = [&](const osg::Vec3f& p) -> std::optional<osg::Vec3f> {
+            const auto end = surface.follow(p, p + step);
+            if (!end || !surface.connects(p, *end) || !clear(p, *end - p))
+                return std::nullopt;
             for (float offset : { -radius, radius })
             {
-                const auto edge = p + up + side * offset;
-                if (physics->castRay(edge, edge + step, { player }, {}, mask | MWPhysics::CollisionType_Actor).mHit)
-                    return false;
+                const auto edge = up + side * offset;
+                if (physics->castRay(p + edge, *end + edge, { player }, {}, mask | MWPhysics::CollisionType_Actor).mHit)
+                    return std::nullopt;
             }
-            return true;
+            return end;
         };
-        if (laneClear(position))
+        // At the foot of a slope the leading edge of a box can be on a
+        // steeper face than the centre ray, even when the chest is clear.
+        if (const auto direct = lane(position); direct && direct->z() - position.z() < radius * 0.5f)
             return false;
         for (float scale : { 0.75f, -0.75f, 1.5f, -1.5f, 2.5f, -2.5f, 3.5f, -3.5f })
         {
-            const auto shift = side * (scale * radius);
-            const auto corner = position + shift;
-            if (!supported(corner) || !supported(corner + step) || !clear(position, shift)
-                || !laneClear(corner))
+            const auto corner = surface.follow(position, position + side * (scale * radius));
+            if (!corner || !surface.connects(position, *corner) || !clear(position, *corner - position))
                 continue;
-            mBypass = { corner, corner + step };
+            const auto end = lane(*corner);
+            if (!end)
+                continue;
+            mBypass = { *corner, *end };
             mBypassTime = 3.f;
             return true;
         }
@@ -1875,13 +2214,15 @@ namespace MWAccessibility
                     return stop();
                 mJumpStarted = true;
                 mJumpTime = 0.f;
+                Log(Debug::Info) << "[a11y] autowalk planned passage jump from " << pos.x() << "," << pos.y() << ","
+                                 << pos.z();
                 MWGui::A11y::say("#{Interface:AutoWalkJump}");
             }
         }
         if (mJumpStarted && remaining < -70.f && world->isOnGround(player)
             && std::abs(pos.z() - mBlockage.mCentre.z()) < 16.f)
         {
-            resetProgress();
+            resetLeg();
             mBlockage = {};
             if (!rebuildPath(true) || mApproachingJump)
                 return stop();
@@ -1925,6 +2266,354 @@ namespace MWAccessibility
         return true;
     }
 
+    bool AutoWalker::beginRecovery(const MWWorld::Ptr& player, const osg::Vec3f& pos, bool oscillating)
+    {
+        auto& world = *MWBase::Environment::get().getWorld();
+        const float yaw = player.getRefData().getPosition().rot[2];
+        // The narrow bypass has already been tried. A static-geometry
+        // search would keep sending us through the same blocking actor.
+        if (!detectBlockingActor(player, pos, yaw).isEmpty())
+        {
+            if (handleGiveUp(player, pos, targetPosition()))
+                cancel();
+            return false;
+        }
+        const float preferred = chooseRecoverySide(player, pos, yaw, mRecoveryDir == 0.f ? -1.f : -mRecoveryDir);
+        const auto trigger = oscillating ? "reversal" : "stall";
+        const auto& cls = player.getClass();
+        const float speed = std::max(1.f, cls.getRunSpeed(player));
+        if (world.isOnGround(player) && world.getRayCasting())
+        {
+            const auto surface = walkSurface(world, player);
+            const float radius = std::max(surface.mHalf.x(), surface.mHalf.y());
+            // A corner can block a direct sidestep as well as the next route leg.
+            // Look for a supported path around it before applying a jump impulse.
+            if (mLandRoute && mRecoveryAttempts <= 2 && !mPathFinder.getPath().empty())
+            {
+                // A new obstruction can cover the corner itself. Rejoin the
+                // following leg only if we can physically walk the replacement.
+                const auto& nodes = mPathFinder.getPath();
+                const bool skipCorner = nodes.size() > 1 && (nodes.front() - pos).length() < 3 * radius
+                    && (nodes[1] - pos).length() < 512.f;
+                const auto goal = nodes[skipCorner ? 1 : 0];
+                const float remaining = (goal - pos).length();
+                auto path = surface.detour(pos, goal, [&](const osg::Vec3f& p) {
+                    const float distance = (goal - p).length();
+                    return (distance < radius && !skipCorner)
+                        || (distance < 512.f && (distance < radius || distance + 3 * radius < remaining)
+                            && surface.connects(p, goal));
+                });
+                if (!path.empty())
+                {
+                    if (skipCorner)
+                        mPathFinder.popFrontPoint();
+                    mStablePath = true;
+                    mBypass = std::move(path);
+                    mBypassTime = 5.f;
+                    mTimeSinceMove = 0.f;
+                    Log(Debug::Info) << "[a11y] autowalk recovery " << trigger << " detour " << mBypass.size();
+                    return true;
+                }
+            }
+            for (const float side : { preferred, -preferred })
+            {
+                // A long ray down one side can still miss a corner pinning
+                // the body. If that sidestep got nowhere, try the other side.
+                if (side == mRecoveryDir && (pos - mRecoveryOrigin).length2() < radius * radius)
+                    continue;
+                const osg::Vec3f right(std::cos(yaw), -std::sin(yaw), 0);
+                auto dir = right * side + osg::Vec3f(std::sin(yaw), std::cos(yaw), 0) * 0.2f;
+                dir.normalize();
+                const float distance = std::min(radius * 2.5f, speed * kRecoveryDuration);
+                if (!surface.connects(pos, pos + dir * (distance + radius)))
+                    continue;
+                mRecoveryOrigin = pos;
+                mRecoveryDir = side;
+                std::optional<float> jump;
+                if (mRecoveryAttempts > 1 && !world.isSlowFalling(player))
+                    jump = surface.safeJumpDuration(pos, dir, speed, cls.getJump(player), kRecoveryDuration);
+                // Don't turn back to the route mid-flight. The landing check
+                // covers this direction through the last possible touchdown.
+                mRecoveryJump = jump.has_value();
+                mRecoveryTimer = jump.value_or(distance / speed);
+                Log(Debug::Info) << "[a11y] autowalk recovery " << trigger << (mRecoveryJump ? " jump" : " step")
+                                 << " direction=" << dir.x() << "," << dir.y() << " from=" << pos.x() << "," << pos.y()
+                                 << "," << pos.z();
+                return true;
+            }
+        }
+        Log(Debug::Info) << "[a11y] autowalk recovery " << trigger << " no safe landing";
+        if (!mPathFinder.getPath().empty())
+        {
+            const auto& next = mPathFinder.getPath().front();
+            Log(Debug::Info) << "[a11y] autowalk stopped at " << pos.x() << "," << pos.y() << "," << pos.z() << " next "
+                             << next.x() << "," << next.y() << "," << next.z();
+        }
+        mBlockage.mType = WalkBlockage::Type::Obstacle;
+        MWGui::A11y::say(routeFailure(mTargetName));
+        cancel();
+        return false;
+    }
+
+    bool AutoWalker::updateStepCharge(const MWWorld::Ptr& player, const osg::Vec3f& pos, float dt)
+    {
+        auto& env = MWBase::Environment::get();
+        auto& world = *env.getWorld();
+        auto* controls = env.getLuaManager()->getActorControls(player);
+        if (!controls)
+        {
+            cancel();
+            return true;
+        }
+
+        const auto stop = [&](const char* reason) {
+            Log(Debug::Info) << "[a11y] autowalk step-charge stopped: " << reason;
+            controls->mJump = controls->mRun = false;
+            controls->mPitchChange = 0.f;
+            mBlockage.mType = WalkBlockage::Type::Obstacle;
+            MWGui::A11y::say(routeFailure(mTargetName));
+            cancel();
+            return true;
+        };
+        mStepChargeTimer += dt;
+        const bool stationary = (pos - mLastPos).length2() < 0.25f;
+        mLastPos = pos;
+        const float yaw = player.getRefData().getPosition().rot[2];
+        const auto& cls = player.getClass();
+        const auto& stats = cls.getCreatureStats(player);
+        const bool running = stats.getStance(MWMechanics::CreatureStats::Stance_Run);
+        const bool ground = world.isOnGround(player);
+        constexpr float turnTolerance = 0.001f;
+        constexpr float circle = 2.f * std::numbers::pi_v<float>;
+
+        if (world.isSlowFalling(player) || world.isFlying(player) || world.isSwimming(player)
+            || stats.getStance(MWMechanics::CreatureStats::Stance_Sneak) || controls->mSneak || !world.getRayCasting())
+            return stop("movement changed");
+
+        controls->mSideMovement = controls->mYawChange = controls->mPitchChange = 0.f;
+        controls->mJump = false;
+        controls->mRun = true;
+        controls->mMovement = 0.f;
+        controls->mChanged = true;
+        if (mStepChargePhase == StepCharge::Align)
+        {
+            if (mStepChargeTimer > kStepChargeTimeout || mPathFinder.getPath().empty())
+                return stop("could not line up");
+
+            // The run flag and rotation take effect on a later update. Finish
+            // reversing and turning before reading the stance-dependent impulse.
+            const float target = mPathFinder.getZAngleToNext(pos.x(), pos.y());
+            const float turn = std::remainder(target - yaw, circle);
+            if (std::abs(turn) > turnTolerance)
+            {
+                controls->mYawChange = std::clamp(turn, -6.f * dt, 6.f * dt);
+                return true;
+            }
+            if (!stationary || !running || !ground)
+                return true;
+
+            const osg::Vec3f forward(std::sin(yaw), std::cos(yaw), 0);
+            const float speed = cls.getRunSpeed(player);
+            const float jump = cls.getJump(player);
+            const auto duration = walkSurface(world, player).safeJumpDuration(pos, forward, speed, jump);
+            if (!duration)
+                return stop("no safe landing");
+
+            mStepChargeAnchor = pos;
+            mStepChargeYaw = yaw;
+            mStepChargeSpeed = speed;
+            mStepChargeJump = jump;
+            mStepChargeDuration = *duration;
+            mStepChargePhase = StepCharge::Takeoff;
+            mStepChargeTimer = 0.f;
+            controls->mMovement = 1.f;
+            controls->mJump = true;
+            Log(Debug::Info) << "[a11y] autowalk step-charge jump yaw=" << yaw << " duration=" << *duration
+                             << " speed=" << speed << " jump=" << jump << " from=" << pos.x() << "," << pos.y() << ","
+                             << pos.z();
+            return true;
+        }
+
+        // A forced turn, speed change or shove invalidates the sampled corridor.
+        const osg::Vec3f side(std::cos(mStepChargeYaw), -std::sin(mStepChargeYaw), 0);
+        if (!running || std::abs(std::remainder(yaw - mStepChargeYaw, circle)) > turnTolerance
+            || std::abs(cls.getRunSpeed(player) - mStepChargeSpeed) > 1.f
+            || std::abs((pos - mStepChargeAnchor) * side) > world.getHalfExtents(player).x() * 0.5f)
+            return stop("left checked trajectory");
+
+        if (mStepChargePhase == StepCharge::Takeoff)
+        {
+            // The input pulse precedes the physics update. Fatigue can lower
+            // the impulse, but a stronger launch could overrun the checked ground.
+            const float jump = cls.getJump(player);
+            if (jump <= 0.f || jump > mStepChargeJump + 0.1f)
+                return stop("jump changed");
+            if (mStepChargeTimer > 0.2f)
+                return stop("missed takeoff");
+            if (!ground)
+            {
+                mStepChargePhase = StepCharge::Flight;
+                mStepChargeTimer = 0.f;
+            }
+        }
+        // Count from observed takeoff. Neither the initial rise nor an
+        // early touchdown authorizes turning away from the checked runout.
+        if (mStepChargePhase == StepCharge::Flight && ground && mStepChargeTimer >= mStepChargeDuration)
+        {
+            Log(Debug::Info) << "[a11y] autowalk step-charge complete after " << mStepChargeTimer;
+            mStepChargePhase = StepCharge::None;
+            mTimeSinceMove = mTimeSinceProgress = mTimeInOscBubble = 0.f;
+            mOscAnchor = pos;
+            return false;
+        }
+        if (mStepChargeTimer > mStepChargeDuration + 1.f)
+            return stop("missed landing");
+        // If still airborne at the end of the runout, release forward input
+        // and wait for contact without turning or initiating another jump.
+        controls->mMovement = mStepChargeTimer < mStepChargeDuration ? 1.f : 0.f;
+        return true;
+    }
+
+    bool AutoWalker::checkHazard(const MWWorld::Ptr& player, const osg::Vec3f& pos, float dt)
+    {
+        auto& env = MWBase::Environment::get();
+        auto& world = *env.getWorld();
+        const float health = player.getClass().getCreatureStats(player).getHealth().getCurrent();
+        if (mHasPrevHealth && health < mPrevHealth && env.getMechanicsManager()->getActorsFighting(player).empty())
+        {
+            mHazardDamage += mPrevHealth - health;
+            mHazardGrace = kHazardGraceTime;
+        }
+        else if (mHazardGrace > 0.f && (mHazardGrace -= dt) <= 0.f)
+            mHazardDamage = 0.f;
+        mPrevHealth = health;
+        mHasPrevHealth = true;
+
+        // Test the burst against *previous* safe ground, including on the
+        // frame we leave the water. A landing in the hazard is not a refuge.
+        if (mHazardDamage >= kHazardDmgArm && !mSafeTrail.empty())
+        {
+            const auto highest = std::max_element(mSafeTrail.begin(), mSafeTrail.end(),
+                [](const auto& a, const auto& b) { return a.second.z() < b.second.z(); });
+            const auto snap = highest->second;
+            Log(Debug::Warning) << "[a11y] autowalk hazard-arrest: caught damage field hazardDamage=" << mHazardDamage
+                                << " (arm=" << kHazardDmgArm << ") at pos=(" << pos.x() << "," << pos.y() << ","
+                                << pos.z() << ") snapped to (" << snap.x() << "," << snap.y() << "," << snap.z()
+                                << ") snapBackHoriz=" << std::hypot(snap.x() - pos.x(), snap.y() - pos.y())
+                                << " trail=" << mSafeTrail.size();
+            world.moveObject(player, snap, /*movePhysics=*/true);
+            world.queueMovement(player, osg::Vec3f());
+            if (auto* controls = env.getLuaManager()->getActorControls(player))
+            {
+                controls->mPitchChange = 0.f;
+                controls->mJump = controls->mRun = false;
+            }
+            mBlockage.mType = WalkBlockage::Type::Hazard;
+            MWGui::A11y::say(routeFailure(mTargetName));
+            cancel();
+            return true;
+        }
+
+        // Retain the last safe crest throughout a swim or a burst of damage.
+        // Fall protection uses this same trail when descending a steep slope.
+        mWalkClock += dt;
+        if (!mLeavingWater && mHazardGrace <= 0.f && world.isOnGround(player) && !world.isFlying(player)
+            && !world.isSwimming(player))
+        {
+            mSafeTrail.emplace_back(mWalkClock, pos);
+            while (mWalkClock - mSafeTrail.front().first > kSafeTrailWindow)
+                mSafeTrail.pop_front();
+        }
+        return false;
+    }
+
+    bool AutoWalker::recoverShore(const MWWorld::Ptr& player, const osg::Vec3f& pos, float dt)
+    {
+        auto& env = MWBase::Environment::get();
+        auto& world = *env.getWorld();
+        if (!mLandRoute || world.isFlying(player))
+            return false;
+        const bool swimming = world.isSwimming(player);
+        if (!swimming && !mLeavingWater)
+            return false;
+        auto* controls = env.getLuaManager()->getActorControls(player);
+        if (!controls)
+        {
+            cancel();
+            return true;
+        }
+
+        controls->mMovement = controls->mSideMovement = 0.f;
+        controls->mYawChange = controls->mPitchChange = 0.f;
+        controls->mRun = controls->mJump = false;
+        controls->mChanged = true;
+        if (!swimming && world.isOnGround(player) && !walkSurface(world, player).mDeepWater(pos - osg::Vec3f(0, 0, 4)))
+        {
+            Log(Debug::Info) << "[a11y] autowalk reached shore";
+            world.rotateObject(
+                player, osg::Vec3f(0, 0, player.getRefData().getPosition().rot[2]), MWBase::RotationFlag_none);
+            resetLeg();
+            if (!rebuildPath(true))
+            {
+                MWGui::A11y::say(routeFailure(mTargetName));
+                cancel();
+            }
+            return true;
+        }
+        const auto stop = [&]() {
+            Log(Debug::Info) << "[a11y] autowalk no safe shore after " << mSwimTime << " seconds";
+            mBlockage.mType = WalkBlockage::Type::Shore;
+            MWGui::A11y::say(routeFailure(mTargetName));
+            cancel();
+            return true;
+        };
+        if (!mLeavingWater)
+        {
+            if (++mShoreAttempts > 2)
+                return stop();
+            mLeavingWater = true;
+            mBestShoreDistance = std::numeric_limits<float>::max();
+            mSwimTime = mSwimStall = 0.f;
+            mShore.reset();
+            Log(Debug::Info) << "[a11y] autowalk surfacing";
+        }
+        mSwimTime += dt;
+        const auto& stats = player.getClass().getNpcStats(player);
+        const float yaw = player.getRefData().getPosition().rot[2];
+        const float depth = player.getCell()->getWaterLevel() - pos.z();
+        const float surfaceDepth = 2 * world.getHalfExtents(player, true).z()
+            * world.getStore().get<ESM::GameSetting>().find("fSwimHeightScale")->mValue.getFloat();
+        const bool submerged = world.isSubmerged(player) || depth > surfaceDepth + 4.f;
+        if (mSwimTime > 15.f || (!submerged && stats.getFatigue().getCurrent() <= 5.f))
+            return stop();
+        float distance = depth;
+        if (!submerged && !mShore)
+        {
+            mShore = walkSurface(world, player).shore(pos, targetPosition());
+            if (!mShore)
+                return stop();
+            mBestShoreDistance = std::numeric_limits<float>::max();
+            Log(Debug::Info) << "[a11y] autowalk swimming to shore " << mShore->x() << " " << mShore->y();
+        }
+        float heading = yaw;
+        if (mShore && !submerged)
+        {
+            const auto delta = *mShore - pos;
+            heading = std::atan2(delta.x(), delta.y());
+            distance = std::hypot(delta.x(), delta.y());
+        }
+        if (distance + 4.f < mBestShoreDistance)
+        {
+            mBestShoreDistance = distance;
+            mSwimStall = 0.f;
+        }
+        else if ((mSwimStall += dt) > 1.5f)
+            return stop();
+        world.rotateObject(player, osg::Vec3f(submerged ? -1.55f : -0.15f, 0, heading), MWBase::RotationFlag_none);
+        controls->mMovement = 1.f;
+        return true;
+    }
+
     void AutoWalker::onFrame(float dt)
     {
         if (!mActive)
@@ -1946,6 +2635,12 @@ namespace MWAccessibility
             cancel();
             return;
         }
+
+        // Monitor the whole trip, including holds, surfacing and the first
+        // grounded frame after swimming, before any recovery can return early.
+        const osg::Vec3f playerPos = player.getRefData().getPosition().asVec3();
+        if (checkHazard(player, playerPos, dt))
+            return;
 
         // DEFERRED START: we're holding this walk until the navmesh covers the
         // player (see navMeshReadyForPlayer). Stand still and retry -- moving on
@@ -1983,13 +2678,15 @@ namespace MWAccessibility
             return;
         }
 
-        osg::Vec3f playerPos = player.getRefData().getPosition().asVec3();
         osg::Vec3f targetPos = targetPosition();
 
-        // A wandering NPC may leave the last accessible conversation spot.
+        // Regain solid ground before resuming the route to a land target.
+        if (recoverShore(player, playerPos, dt))
+            return;
+
         const auto refreshRoute = [this]() {
             if (rebuildPath() || !mUnreachable)
-                return true;
+                return mPartialWait <= 0.f;
             MWGui::A11y::say(routeFailure(mTargetName));
             cancel();
             return false;
@@ -2008,13 +2705,9 @@ namespace MWAccessibility
                 restorePhasing();
         }
 
-        // Arrival check on horizontal distance (Z is allowed to differ
-        // since players can't fly up to a ceiling hatch -- we treat
-        // "directly below it" as arrived). We accept arrival at EITHER the true
-        // target or the snapped navmesh goal (mEffectiveTarget), whichever the
-        // player reaches first: when a door is embedded in a wall the true
-        // position is unreachable, so "arrived" really means "standing on the
-        // walkable spot in front of it".
+        // A projected waypoint can be near the player horizontally and
+        // still be on another floor. Use it to steer and measure progress.
+        // Object arrival also requires an interaction from the player's feet.
         auto horizDistTo = [&playerPos](const osg::Vec3f& p) {
             const float dx = p.x() - playerPos.x();
             const float dy = p.y() - playerPos.y();
@@ -2059,44 +2752,26 @@ namespace MWAccessibility
 
         const bool targetIsActor = mHasPtrTarget && !mTarget.isEmpty() && mTarget.getClass().isActor();
 
-        // Decide arrival for a candidate point. Horizontal proximity is always
-        // required. For ACTOR targets we ALSO require vertical proximity: an NPC
-        // on a balcony or upper floor sits almost directly above the spot below,
-        // so the snapped navmesh proxy (mEffectiveTarget) lands on her level a
-        // few metres up -- horizontally ~on top of us, which the old horizontal-
-        // only test mistook for "arrived" while we stood 3-4 m below her, out of
-        // interaction reach (the false-arrival bug). Non-actor targets keep the
-        // horizontal-only rule on purpose: you legitimately "arrive" standing
-        // directly below a ceiling hatch or a door embedded in a wall that you
-        // can never share a position with.
-        auto arrivedAt = [&](const osg::Vec3f& p) {
-            if (horizDistTo(p) > arrivalDist)
-                return false;
-            if (targetIsActor && std::abs(p.z() - playerPos.z()) > kVerticalGapNotable)
-                return false;
-            return true;
-        };
+        const bool exact = mWaypointKind == WaypointKind::Exact;
+        const auto& approach = (mProgressive || !mPathFinder.isPathConstructed()) ? targetPos : mEffectiveTarget;
+        bool arrived;
+        if (mHasPtrTarget)
+        {
+            // A nearby proxy can still be separated from an NPC by a solid
+            // wall or floor. Always confirm interaction from the actual feet.
+            const auto closeTo = [&](const osg::Vec3f& p) {
+                return horizDistTo(p) <= arrivalDist
+                    && (!targetIsActor || std::abs(p.z() - playerPos.z()) <= kVerticalGapNotable);
+            };
+            arrived = (closeTo(targetPos) || closeTo(approach) || mTimeSinceMove >= 0.75f * kStuckTimeout)
+                && Scanner::isWithinActivationReach(mTarget);
+        }
+        else
+            arrived = reachedWalkPoint(mWaypointKind, playerPos, targetPos, approach, arrivalDist);
 
-        // In progressive (cross-cell) mode mEffectiveTarget is a transient
-        // carrot, not the goal, so arrival must be judged against the true
-        // target only -- otherwise reaching the carrot would falsely announce
-        // "arrived". In normal mode we accept arrival at either the true target
-        // or its snapped navmesh proxy (a door embedded in a wall).
-        // mExactArrival targets (levitation shafts) must reach the TRUE spot.
-        // Their interior is an open hole, so it is never on the navmesh and
-        // mEffectiveTarget is the shaft's rim -- accepting it would announce
-        // "arrived" while the player stands beside the shaft, and levitating
-        // from there just presses them into the ceiling. We still PATH to the
-        // snapped rim (that part is correct: it's the walkable way in); we just
-        // refuse to call the rim "arrived".
-        bool arrived = arrivedAt(targetPos) || (!mProgressive && !mExactArrival && arrivedAt(mEffectiveTarget));
-
-        // A nearby proxy can still be separated from an NPC by a solid wall.
-        // Confirm reach from the actual player position before announcing arrival.
-        if (arrived && mHasPtrTarget && !mTarget.isEmpty())
-            arrived = Scanner::isWithinActivationReach(mTarget);
-
-        if (arrived)
+        const bool charging = mStepChargePhase == StepCharge::Align || mStepChargePhase == StepCharge::Takeoff
+            || mStepChargePhase == StepCharge::Flight;
+        if (arrived && !charging)
         {
             // Latch BEFORE cancel(): the flag is how a chaining caller (road
             // following) tells a finished leg from a walk the player stopped.
@@ -2106,12 +2781,12 @@ namespace MWAccessibility
             cancel();
             return;
         }
-        // Distance remaining. For mExactArrival targets measure to the TRUE
+        // Distance remaining. For exact targets measure to the TRUE
         // spot only: taking the min with the snapped rim would report ~0 while
         // the player still has the last stretch onto the shaft axis to walk,
         // which both understates progress and would let no-progress detection
         // mistake "standing at the rim" for "as close as we can get".
-        const float horizDist = (mProgressive || mExactArrival)
+        const float horizDist = (mProgressive || exact)
             ? horizDistTo(targetPos)
             : std::min(horizDistTo(targetPos), horizDistTo(mEffectiveTarget));
 
@@ -2154,7 +2829,6 @@ namespace MWAccessibility
                 vertVel = (playerPos.z() - mPrevZ) / dt;
             mPrevZ = playerPos.z();
             mHasPrevZ = true;
-            mWalkClock += dt;
 
             // Several render frames may share one physics position.
             if (!onGround && !flying && (vertVel < 0.f || (vertVel == 0.f && mFallTime > 0.f)))
@@ -2162,17 +2836,7 @@ namespace MWAccessibility
             else
                 mFallTime = 0.0f;
 
-            if (onGround && !flying)
-            {
-                // Record this grounded position in the trail and drop entries older
-                // than the window. We snap to the HIGHEST trail point on a catch, so
-                // walking down the killer slope (every frame "grounded", but lower
-                // each time) can't poison the snap target -- the crest stays the max.
-                mSafeTrail.emplace_back(mWalkClock, playerPos);
-                while (!mSafeTrail.empty() && mWalkClock - mSafeTrail.front().first > kSafeTrailWindow)
-                    mSafeTrail.pop_front();
-            }
-            else if (mFallArrestEnabled && !flying && !mSafeTrail.empty() && mRecoveryTimer <= 0.0f
+            if (!onGround && mFallArrestEnabled && !flying && !mSafeTrail.empty() && mRecoveryTimer <= 0.0f
                 && vertVel <= -kPlungeVel && mFallTime >= kMinFallTime)
             {
                 // A steep downward velocity is NECESSARY but not SUFFICIENT: running
@@ -2259,69 +2923,10 @@ namespace MWAccessibility
             }
         }
 
-        // --- Hazard-arrest: don't auto-walk the player into a damage field ---
-        //
-        // Fall-arrest stops us walking off a fatal drop; this stops us walking
-        // INTO a damaging surface -- lava above all (e.g. Shushishi's walk-in
-        // lava pit guarding a levitation-only treasure room). OpenMW has no lava
-        // type to test, so we watch HEALTH: sustained damage taken while NOT in
-        // combat is an environmental hazard. On a catch we snap back to the same
-        // safe crest fall-arrest uses (highest recent grounded point -- the edge
-        // we stepped from, not the spot inside the hazard) and stop honestly.
-        {
-            const float health = player.getClass().getCreatureStats(player).getHealth().getCurrent();
-            const bool inCombat
-                = !MWBase::Environment::get().getMechanicsManager()->getActorsFighting(player).empty();
-
-            if (mHasPrevHealth && !inCombat && health < mPrevHealth)
-            {
-                // Lost health this frame and nobody is fighting us -> environmental.
-                mHazardDamage += (mPrevHealth - health);
-                mHazardGrace = kHazardGraceTime;
-            }
-            else if (mHazardGrace > 0.0f)
-            {
-                // Count down the grace window; if it lapses with no further
-                // damage, the burst is over -- forget it (isolated ticks never arm).
-                mHazardGrace -= dt;
-                if (mHazardGrace <= 0.0f)
-                    mHazardDamage = 0.0f;
-            }
-            mPrevHealth = health;
-            mHasPrevHealth = true;
-
-            if (mHazardDamage >= kHazardDmgArm && !mSafeTrail.empty() && mRecoveryTimer <= 0.0f)
-            {
-                osg::Vec3f snap = mSafeTrail.front().second;
-                for (const auto& entry : mSafeTrail)
-                    if (entry.second.z() > snap.z())
-                        snap = entry.second;
-                const float snapBackHoriz = std::sqrt((snap.x() - playerPos.x()) * (snap.x() - playerPos.x())
-                    + (snap.y() - playerPos.y()) * (snap.y() - playerPos.y()));
-                // Always-on (like fall-arrest): rare and user-visible. Log the
-                // accumulated damage, where we caught it, and the snap target so a
-                // false catch (e.g. a hazard we should have tolerated) is diagnosable.
-                Log(Debug::Warning) << "[a11y] autowalk hazard-arrest: caught damage field hazardDamage="
-                                    << mHazardDamage << " (arm=" << kHazardDmgArm << ") at pos=(" << playerPos.x()
-                                    << "," << playerPos.y() << "," << playerPos.z() << ") snapped to (" << snap.x()
-                                    << "," << snap.y() << "," << snap.z() << ") snapBackHoriz=" << snapBackHoriz
-                                    << " trail=" << mSafeTrail.size();
-                world->moveObject(player, snap, /*movePhysics=*/true);
-                if (auto* controls = MWBase::Environment::get().getLuaManager()->getActorControls(player))
-                {
-                    controls->mMovement = 0.0f;
-                    controls->mSideMovement = 0.0f;
-                    controls->mYawChange = 0.0f;
-                    controls->mPitchChange = 0.0f;
-                    controls->mJump = false;
-                    controls->mRun = false;
-                    controls->mChanged = true;
-                }
-                speakQueued("Path crosses a hazard. Cannot reach " + mTargetName + " safely.");
-                cancel();
-                return;
-            }
-        }
+        // Keep the checked jump independent of replans, doors and normal
+        // steering. Environmental and fall protection still run above.
+        if (charging && updateStepCharge(player, playerPos, dt))
+            return;
 
         // --- Moving-target (wandering NPC) detection -------------------------
         //
@@ -2371,6 +2976,10 @@ namespace MWAccessibility
         else
             mMovingTargetStuckTime = 0.0f;
 
+        const auto doorStillOpening = [&] {
+            return !mLastOpenedDoor.isEmpty() && mLastOpenedDoor.getClass().isDoor()
+                && mLastOpenedDoor.getClass().getDoorState(mLastOpenedDoor) == MWWorld::DoorState::Opening;
+        };
         if (mDoorWait > 0.f || mPartialWait > 0.f)
         {
             mLastPos = playerPos;
@@ -2381,7 +2990,20 @@ namespace MWAccessibility
                 controls->mChanged = true;
             }
             if (mDoorWait > 0.f)
-                mDoorWait -= dt;
+            {
+                if ((mDoorWait -= dt) <= 0.f && mLandRoute && mRecoveryAttempts == 0 && mBypass.empty()
+                    && doorStillOpening() && world->isOnGround(player))
+                {
+                    mBypass = clearDoorSwing(*world, player, mLastOpenedDoor, playerPos);
+                    if (!mBypass.empty())
+                    {
+                        mRecoveryOrigin = playerPos;
+                        ++mRecoveryAttempts;
+                        mBypassTime = 3.f;
+                        Log(Debug::Info) << "[a11y] autowalk clearing door swing";
+                    }
+                }
+            }
             else if ((mPartialWait -= dt) <= 0.f)
             {
                 mTimeSinceRepath = 0.f;
@@ -2407,7 +3029,12 @@ namespace MWAccessibility
                 cancel();
                 return;
             }
-            controls->mMovement = -1.0f; // walk straight back, away from the door
+            const float yaw = player.getRefData().getPosition().rot[2];
+            const bool supported = !mLandRoute
+                || walkSurface(*world, player)
+                       .step(playerPos, playerPos - osg::Vec3f(std::sin(yaw), std::cos(yaw), 0) * 32.f, false)
+                       .has_value();
+            controls->mMovement = supported ? -1.f : 0.f;
             controls->mSideMovement = 0.0f;
             controls->mYawChange = 0.0f;
             controls->mPitchChange = 0.0f;
@@ -2443,6 +3070,37 @@ namespace MWAccessibility
         {
             mDoorScanCooldown = kDoorScanInterval;
             const float scanYaw = pathBearingOrFacing(player, playerPos);
+            // The walk to a planned jump can itself go through a swinging
+            // door. Keep checking panels until the actual run-up starts.
+            if (mLandRoute && world->isOnGround(player) && mBypass.empty() && mRecoveryAttempts == 0
+                && !mPathFinder.getPath().empty() && (mPathFinder.getPath().front() - playerPos).length() < 400.f)
+            {
+                const auto surface = walkSurface(*world, player);
+                const auto half = surface.mHalf;
+                const float radius = std::max(half.x(), half.y());
+                const auto up = osg::Vec3f(0, 0, half.z());
+                const auto delta = mPathFinder.getPath().front() - playerPos;
+                const auto panel = surface.mPhysics.castSphere(
+                    playerPos + up, playerPos + up + delta, radius + 4.f, MWPhysics::CollisionType_Door);
+                if (panel.mHit && !panel.mHitObject.isEmpty() && panel.mHitObject.getClass().isDoor()
+                    && panel.mHitObject != mTarget && !panel.mHitObject.getCellRef().getTeleport()
+                    && !isClosedWalkDoor(panel.mHitObject)
+                    && panel.mHitObject.getClass().getDoorState(panel.mHitObject) == MWWorld::DoorState::Idle)
+                {
+                    const auto goal = mPathFinder.getPath().front();
+                    auto bypass = surface.detour(
+                        playerPos, goal, [&](const osg::Vec3f& p) { return (goal - p).length() < radius; });
+                    if (!bypass.empty())
+                    {
+                        mRecoveryOrigin = playerPos;
+                        ++mRecoveryAttempts;
+                        mBypass = std::move(bypass);
+                        mBypassTime = 5.f;
+                        mStablePath = true;
+                        Log(Debug::Info) << "[a11y] autowalk open panel bypass " << mBypass.size();
+                    }
+                }
+            }
             if (!mApproachingJump && world->getRayCasting() && !mPathFinder.getPath().empty())
             {
                 const auto up = osg::Vec3f(0, 0, 64);
@@ -2507,7 +3165,8 @@ namespace MWAccessibility
         {
             if ((mBypassTime -= dt) <= 0.f)
                 mBypass.clear();
-            else if ((mBypass.front() - playerPos).length() < 10.f)
+            else if (horizDistTo(mBypass.front()) < 6.f
+                && std::abs(mBypass.front().z() - playerPos.z()) <= Constants::sStepSizeUp)
                 mBypass.pop_front();
             if (!mBypass.empty())
             {
@@ -2517,7 +3176,24 @@ namespace MWAccessibility
                     const float turn = std::remainder(std::atan2(delta.x(), delta.y())
                         - player.getRefData().getPosition().rot[2], 2 * std::numbers::pi_v<float>);
                     controls->mYawChange = std::clamp(turn, -6.f * dt, 6.f * dt);
-                    controls->mMovement = std::abs(turn) < 0.15f ? 1.f : 0.f;
+                    const float stride = player.getClass().getRunSpeed(player) * std::max(dt, 1.f / 60.f);
+                    const float distance = std::hypot(delta.x(), delta.y());
+                    const bool aligned = std::abs(turn) < 0.15f;
+                    // A moving door or actor can invalidate the detour. Count a
+                    // physical wedge here too, excluding time spent turning.
+                    // A player sliding in place can move on every frame.
+                    // Measure displacement from the last real advance.
+                    if (aligned && horizDistTo(mLastPos) < 4.f)
+                        mTimeSinceMove += dt;
+                    else
+                    {
+                        mLastPos = playerPos;
+                        mTimeSinceMove = 0.f;
+                    }
+                    if (mTimeSinceMove >= kStuckTimeout)
+                        mBypass.clear();
+                    controls->mMovement
+                        = aligned && !mBypass.empty() ? std::min(1.f, distance / std::max(stride, 1.f)) : 0.f;
                     controls->mSideMovement = 0.f;
                     controls->mJump = false;
                     controls->mChanged = true;
@@ -2526,6 +3202,11 @@ namespace MWAccessibility
             }
             mTimeSinceMove = 0.f;
             mLastPos = playerPos;
+            if (mLastOpenedDoorTimer > 0.f && doorStillOpening())
+            {
+                mDoorWait = 1.f;
+                return;
+            }
         }
         if (mApproachingJump && updatePassageJump(player, dt))
             return;
@@ -2536,15 +3217,10 @@ namespace MWAccessibility
         // detection so the deliberate reverse never trips a give-up, and only on
         // foot (the flying branch has its own vertical-first climb). Keep mLastPos
         // fresh each frame so the post-maneuver frame sees no false displacement.
-        if (!world->isFlying(player))
+        if (!world->isFlying(player) && !world->isSwimming(player))
         {
             const float curYaw = player.getRefData().getPosition().rot[2];
 
-            // TRIGGER: not already maneuvering, nearly wedged, route wants us
-            // meaningfully higher, and a climbable step is right ahead. (We reuse
-            // the same 'speed' the stuck logic computes just below by recomputing
-            // the cheap displacement here; the shared 'speed' var is set later, so
-            // use the wedge signal we already have: near-zero this-frame move.)
             if (mStepChargePhase == StepCharge::None && mRecoveryTimer <= 0.0f
                 && mStepChargeAttempts < kStepChargeMaxAttempts && !mPathFinder.getPath().empty())
             {
@@ -2552,14 +3228,31 @@ namespace MWAccessibility
                 const float wpDz = wp.z() - playerPos.z();
                 const float frameMove = horizDistTo(mLastPos); // this frame's displacement
                 const float frameSpeed = (dt > 0.0f) ? frameMove / dt : 0.0f;
-                // Engage only on a genuine step: nearly-stopped AND wedged for a
-                // sustained moment (not one slow frame on a slope we are still
-                // creeping up), the next waypoint above us but within step height
-                // (not a long hillside), a climbable step probed right ahead, and
-                // we have not already spent our attempt budget on this snag.
-                if (frameSpeed < kStepChargeMaxSpeed && mTimeSinceMove >= kStepChargeWedgeTime
-                    && wpDz > kStepChargeWpAbove && wpDz < kStepChargeWpAboveMax
-                    && detectClimbableStep(player, playerPos, curYaw))
+                // A rounded body can slide back and forth along a riser without
+                // ever standing still for half a second. Net progress can trigger
+                // a checked standing hop. A run-up still requires a physical stop.
+                const osg::Vec3f facing(std::sin(curYaw), std::cos(curYaw), 0);
+                const bool slow = frameSpeed < kStepChargeMaxSpeed;
+                const bool wedged = slow && mTimeSinceMove >= kStepChargeWedgeTime;
+                const bool stalled
+                    = slow && mTimeSinceProgress >= kStepChargeWedgeTime && mTimeInOscBubble >= kStepChargeWedgeTime;
+                if ((wedged || stalled) && mLandRoute && mStepChargeAttempts == 0 && world->isOnGround(player)
+                    && !world->isSlowFalling(player)
+                    && walkSurface(*world, player)
+                           .canHopOntoStep(playerPos, wp, facing, player.getClass().getJump(player)))
+                {
+                    mStepChargePhase = StepCharge::Hop;
+                    mStepChargeTimer = 0.f;
+                    mStepChargeAnchor = playerPos;
+                    ++mStepChargeAttempts;
+                    Log(Debug::Info) << "[a11y] autowalk recovery step hop " << wpDz;
+                }
+                else if (wedged && wpDz > kStepChargeWpAbove && wpDz < kStepChargeWpAboveMax
+                    && detectClimbableStep(player, playerPos, curYaw) && world->isOnGround(player)
+                    && world->getRayCasting()
+                    && walkSurface(*world, player)
+                           .connects(playerPos,
+                               playerPos - osg::Vec3f(std::sin(curYaw), std::cos(curYaw), 0) * kStepChargeBackDist))
                 {
                     mStepChargePhase = StepCharge::BackOff;
                     mStepChargeTimer = 0.0f;
@@ -2595,94 +3288,45 @@ namespace MWAccessibility
                     return;
                 }
 
-                if (mStepChargePhase == StepCharge::BackOff)
+                if (mStepChargePhase == StepCharge::Hop)
                 {
-                    // Reverse (facing unchanged, so we back straight down the route
-                    // we arrived on -- safe by construction) until we've opened
-                    // enough runway or the timeout trips.
-                    const float backed = horizDistTo(mStepChargeAnchor);
-                    if (backed >= kStepChargeBackDist || mStepChargeTimer >= kStepChargeBackTimeout)
+                    // Take off vertically to avoid adding horizontal inertia.
+                    // Stop applying air control as soon as we are over the lip.
+                    if (mPathFinder.getPath().empty() || (mStepChargeTimer > 0.15f && world->isOnGround(player))
+                        || mStepChargeTimer > 2.f)
                     {
-                        mStepChargePhase = StepCharge::Charge;
-                        mStepChargeTimer = 0.0f;
-                        mStepChargeAnchor = playerPos; // measure rise from here
+                        mStepChargePhase = StepCharge::None;
+                        mTimeSinceMove = 0.f;
                     }
                     else
                     {
-                        controls->mMovement = -1.0f; // straight back
-                        controls->mSideMovement = 0.0f;
-                        controls->mYawChange = 0.0f; // hold facing at the step
-                        controls->mPitchChange = 0.0f;
-                        controls->mJump = false;
-                        controls->mRun = true; // back off briskly
+                        const auto& goal = mPathFinder.getPath().front();
+                        const bool above = playerPos.z() > goal.z() - Constants::sStepSizeUp;
+                        // At high speed a single frame can pass the landing.
+                        // Stop pushing once the tread is behind us.
+                        const osg::Vec3f forward(std::sin(curYaw), std::cos(curYaw), 0);
+                        const float remaining = (goal - playerPos) * forward;
+                        controls->mMovement = above && remaining > 12.f ? 1.f : 0.f;
+                        controls->mSideMovement = controls->mYawChange = controls->mPitchChange = 0.f;
+                        controls->mJump = mStepChargeTimer <= dt;
                         controls->mChanged = true;
                         return;
                     }
                 }
-
-                if (mStepChargePhase == StepCharge::Charge)
+                if (mStepChargePhase == StepCharge::BackOff)
                 {
-                    const float rise = playerPos.z() - mStepChargeAnchor.z();
-                    if (rise >= kStepChargeRiseDone)
+                    const float backed = horizDistTo(mStepChargeAnchor);
+                    if (backed >= kStepChargeBackDist || mStepChargeTimer >= kStepChargeBackTimeout)
                     {
-                        // Climbed clear of this step: end the maneuver and let normal
-                        // steering (and the arrival checks) resume. Do NOT reset the
-                        // attempt counter here -- a transient z-gain also happens when
-                        // charging partway up a SLOPE before sliding back, so resetting
-                        // on rise alone let the run-up re-arm forever (observed looping
-                        // endlessly on a hillside). The counter is reset only on genuine
-                        // GOAL progress (see the madeProgress block below), so a real
-                        // step -- after which we actually advance toward the target --
-                        // clears it, while a slope that never nets progress exhausts the
-                        // budget and defers to stuck/teleport handling.
-                        mStepChargePhase = StepCharge::None;
-                        mTimeSinceMove = 0.0f;
-                        mTimeSinceProgress = 0.0f;
+                        mStepChargePhase = StepCharge::Align;
+                        mStepChargeTimer = 0.f;
                     }
-                    else if (mStepChargeTimer >= kStepChargeTimeout)
-                    {
-                        // Charge ran out without climbing clear. The attempt was
-                        // already counted at engagement; end the phase. If we have
-                        // now spent the whole budget without netting goal progress
-                        // (which would have reset it), hand off to normal stuck
-                        // handling -- give the wedge timer a head start so its honest
-                        // teleport/announce takes over now instead of us re-arming.
-                        // Otherwise fall through: the trigger will fire another run-up
-                        // next frame (still within budget) for a genuine flight.
-                        mStepChargePhase = StepCharge::None;
-                        if (mStepChargeAttempts >= kStepChargeMaxAttempts)
-                            mTimeSinceMove = kStuckTimeout;
-                    }
-                    else
-                    {
-                        // Steer at the waypoint while sprinting, hopping at contact
-                        // (pulsed so the jump re-fires only once grounded). Compute
-                        // the yaw delta locally (the shared one is set later in the
-                        // frame): turn toward the next waypoint, clamped per frame.
-                        float wantYaw = mPathFinder.getZAngleToNext(playerPos.x(), playerPos.y());
-                        float dYaw = wantYaw - curYaw;
-                        constexpr float kPiC = 3.14159265358979323846f;
-                        while (dYaw > kPiC)
-                            dYaw -= 2.0f * kPiC;
-                        while (dYaw < -kPiC)
-                            dYaw += 2.0f * kPiC;
-                        const float maxTurnC = 6.0f * dt;
-                        dYaw = std::clamp(dYaw, -maxTurnC, maxTurnC);
-
-                        if (mStepHopCooldown > 0.0f)
-                            mStepHopCooldown -= dt;
-                        const bool hop = mStepHopCooldown <= 0.0f;
-                        if (hop)
-                            mStepHopCooldown = kStepHopCooldown;
-                        controls->mMovement = 1.0f; // full charge forward
-                        controls->mSideMovement = 0.0f;
-                        controls->mYawChange = dYaw; // stay aimed at the waypoint
-                        controls->mPitchChange = 0.0f;
-                        controls->mJump = hop;
-                        controls->mRun = true;
-                        controls->mChanged = true;
-                        return;
-                    }
+                    controls->mMovement = mStepChargePhase == StepCharge::BackOff ? -1.f : 0.f;
+                    controls->mSideMovement = controls->mYawChange = controls->mPitchChange = 0.f;
+                    controls->mJump = false;
+                    controls->mRun = true;
+                    controls->mChanged = true;
+                    return;
                 }
             }
         }
@@ -2761,7 +3405,11 @@ namespace MWAccessibility
         if (madeProgress)
         {
             mTimeSinceProgress = 0.0f;
-            mRecoveryAttempts = 0; // genuine progress: fresh set of wiggles next snag
+            // Shorter replans and a few sideways steps are not evidence that
+            // we got past this obstacle. Reset the budget only after leaving it.
+            if ((playerPos - mRecoveryOrigin).length2() > kOscBubbleRadius * kOscBubbleRadius
+                || std::abs(playerPos.z() - mRecoveryOrigin.z()) > Constants::sStepSizeUp)
+                mRecoveryAttempts = 0;
             mStepChargeAttempts = 0; // and a fresh run-up budget for the next real step
         }
         else
@@ -2795,171 +3443,77 @@ namespace MWAccessibility
                 mTimeInOscBubble += dt;
             }
         }
-        if (!mTargetMoving && mTimeInOscBubble >= kOscTimeout && mRecoveryTimer <= 0.0f)
+        // Count actual reversals only while neither distance measure improves.
+        // A switchback consumes waypoints and therefore starts a new window.
+        if (madeProgress)
+            mReversals = 0;
+        if (mRecoveryTimer <= 0.f && !mPathFinder.getPath().empty())
         {
-            // Confined too long while trying to move: treat exactly like a
-            // physical wedge -- try the door/blocker/recovery escalation, and if
-            // that's exhausted, give up honestly rather than circle in silence.
-            const float oscYaw = pathBearingOrFacing(player, playerPos);
-            const DoorProbe oscDoor = tryOpenBlockingDoor(
-            player, playerPos, oscYaw, kDoorProbeLen, /*announce=*/true, /*blockOnUnopenable=*/true);
-            if (oscDoor == DoorProbe::Blocked)
+            auto heading = mPathFinder.getPath().front() - playerPos;
+            heading.z() = 0;
+            if (heading.normalize() > kWaypointTolerance)
             {
-                // Locked / trapped / teleport door across the path: it already
-                // announced why. Stop here rather than circle against it.
+                if (heading * mLastHeading < -0.75f && !madeProgress)
+                    ++mReversals;
+                mLastHeading = heading;
+            }
+        }
+        // A stall and repeated reversals need the same clearance checks. A
+        // moving target can legitimately lead us back and forth, but it can
+        // still leave us wedged against an obstacle.
+        const bool reversing = !mTargetMoving && (mTimeInOscBubble >= kOscTimeout || mReversals >= 3);
+        const bool timedOut = !mTargetMoving && mTimeSinceProgress >= kNoProgressTimeout;
+        // On steep ground collision resolution can move the body a little
+        // each frame without advancing either measure of route progress.
+        const bool pinned = mLandRoute && !mTargetMoving && mTimeSinceProgress >= 1.5f && mTimeInOscBubble >= 1.5f;
+        if ((reversing || timedOut || pinned || mTimeSinceMove >= kStuckTimeout) && mRecoveryTimer <= 0.f)
+        {
+            mReversals = 0;
+            mTimeInOscBubble = 0.f;
+            mOscAnchor = playerPos;
+            const auto door = tryOpenBlockingDoor(player, playerPos, pathBearingOrFacing(player, playerPos),
+                kDoorProbeLen, /*announce=*/true, /*blockOnUnopenable=*/true);
+            if (door == DoorProbe::Blocked)
+            {
                 cancel();
                 return;
             }
-            if (oscDoor == DoorProbe::Opened)
+            if (door == DoorProbe::Opened)
             {
-                mTimeSinceMove = 0.0f;
-                mTimeSinceProgress = 0.0f;
-                mBestDistToGoal = std::numeric_limits<float>::max();
-                mBestPathRemaining = std::numeric_limits<float>::max();
+                mTimeSinceMove = mTimeSinceProgress = 0.f;
+                mBestDistToGoal = mBestPathRemaining = std::numeric_limits<float>::max();
                 mRecoveryAttempts = 0;
-                mTimeInOscBubble = 0.0f;
-                mOscAnchor = playerPos;
                 mDoorBackoffTimer = kDoorBackoffDuration;
                 return;
             }
-            if (mRecoveryAttempts >= kMaxRecoveryAttempts)
+            if (timedOut || mRecoveryAttempts >= kMaxRecoveryAttempts || (reversing && mRecoveryAttempts >= 2))
             {
+                if (mLandRoute && mRecoveryAttempts > 0)
+                    mBlockage.mType = WalkBlockage::Type::Obstacle;
                 if (handleGiveUp(player, playerPos, targetPos))
-                {
                     cancel();
-                    return;
-                }
-                // Phased through a blocker: reset the bubble and keep walking.
-                mTimeInOscBubble = 0.0f;
-                mOscAnchor = playerPos;
+                else
+                    mBlockage = {};
                 return;
             }
-            // Kick off a recovery wiggle (and a re-path) to try to break the
-            // loop; reset the bubble so we give the wiggle a fair chance.
-            ++mRecoveryAttempts;
-            if (mRecoveryAttempts == 1 && tryBypass(player, playerPos))
-                return;
-            mRecoveryTimer = kRecoveryDuration;
-            mRecoveryDir = chooseRecoverySide(player, playerPos, oscYaw, -mRecoveryDir);
-            mTimeInOscBubble = 0.0f;
-            mOscAnchor = playerPos;
-            mTimeSinceMove = 0.0f;
-            refreshRoute();
-            return;
-        }
-
-        // Backstop: moving but never getting closer for a long time -> give up.
-        // SUPPRESSED for a moving target: a wandering NPC routinely pushes our
-        // distance back up after a close approach, which is not a failure to
-        // pathfind -- it's the NPC walking away. We keep chasing (the physical-
-        // wedge check still aborts if we genuinely can't move), and only the
-        // user cancelling or actually reaching the NPC ends the walk.
-        if (!mTargetMoving && mTimeSinceProgress >= kNoProgressTimeout)
-        {
-            // A blocked doorway routinely trips THIS no-progress path rather than
-            // the wedge path below (the stronger wiggle jostles us enough to keep
-            // the no-move timer reset), so the blocker handling must live here
-            // too -- check for a closed door FIRST. The navmesh routes through
-            // doors assuming they open, but auto-walk never actuated them, so a
-            // shut door stalls progress just like a wall. If we open one, refresh
-            // the budgets and let normal steering carry us through.
-            const float doorYaw = pathBearingOrFacing(player, playerPos);
-            const DoorProbe progressDoor = tryOpenBlockingDoor(
-            player, playerPos, doorYaw, kDoorProbeLen, /*announce=*/true, /*blockOnUnopenable=*/true);
-            if (progressDoor == DoorProbe::Blocked)
+            if (mRecoveryAttempts == 0)
             {
-                cancel(); // locked / trapped / teleport: already announced, stop
-                return;
-            }
-            if (progressDoor == DoorProbe::Opened)
-            {
-                mTimeSinceMove = 0.0f;
-                mTimeSinceProgress = 0.0f;
-                mBestDistToGoal = std::numeric_limits<float>::max();
-                mBestPathRemaining = std::numeric_limits<float>::max();
-                mRecoveryAttempts = 0;
-                mDoorBackoffTimer = kDoorBackoffDuration; // step back so it can swing
-                return;
-            }
-
-            // handleGiveUp phases through a blocking NPC and keeps walking
-            // (returns false); only cancel if it says the walk is truly over.
-            if (handleGiveUp(player, playerPos, targetPos))
-            {
-                cancel();
-                return;
-            }
-        }
-
-        // Physically wedged for long enough: try a recovery wiggle, then (after
-        // a capped number of failed wiggles) give up. Don't start a new wiggle
-        // while one is already running.
-        if (mTimeSinceMove >= kStuckTimeout && mRecoveryTimer <= 0.0f)
-        {
-            // First, check whether a closed (in-cell, unlocked) door is what
-            // we're wedged against. The navmesh routes THROUGH doors assuming
-            // they'll be opened, but auto-walk never actuated them, so a shut
-            // door looks exactly like a wall to the wiggle. If we open one, give
-            // the walk a fresh budget and let normal steering carry us through
-            // the now-swinging doorway -- no wiggle needed.
-            const float doorYaw = pathBearingOrFacing(player, playerPos);
-            const DoorProbe wedgeDoor = tryOpenBlockingDoor(
-            player, playerPos, doorYaw, kDoorProbeLen, /*announce=*/true, /*blockOnUnopenable=*/true);
-            if (wedgeDoor == DoorProbe::Blocked)
-            {
-                cancel(); // locked / trapped / teleport: already announced, stop
-                return;
-            }
-            if (wedgeDoor == DoorProbe::Opened)
-            {
-                mTimeSinceMove = 0.0f;
-                mTimeSinceProgress = 0.0f;
-                mBestDistToGoal = std::numeric_limits<float>::max();
-                mBestPathRemaining = std::numeric_limits<float>::max();
-                mRecoveryAttempts = 0;
-                mDoorBackoffTimer = kDoorBackoffDuration; // step back so it can swing
-                return;
-            }
-
-            if (mRecoveryAttempts >= kMaxRecoveryAttempts)
-            {
-                // handleGiveUp phases through a blocking NPC and keeps walking
-                // (returns false); only cancel if the walk is truly over.
-                if (handleGiveUp(player, playerPos, targetPos))
-                {
-                    cancel();
-                    return;
-                }
-                // Phased through a blocker: skip the rest of recovery this frame
-                // and let normal steering carry us through the now-open gap.
-                return;
+                mRecoveryOrigin = playerPos;
+                mRecoveryDir = 0.f;
             }
             ++mRecoveryAttempts;
+            mTimeSinceMove = 0.f;
             if (mRecoveryAttempts == 1 && tryBypass(player, playerPos))
+            {
+                Log(Debug::Info) << "[a11y] autowalk recovery " << (reversing ? "reversal" : "stall") << " bypass";
                 return;
-            mRecoveryTimer = kRecoveryDuration;
-            // Choose the sidestep direction by probing both sides for open
-            // space rather than blindly alternating: this is what lets us
-            // squeeze around an NPC standing in a chokepoint (actors aren't in
-            // the navmesh, so the route runs straight through them). We pass the
-            // alternating value as the fallback so that when both sides look
-            // equally (un)blocked we still explore left then right over attempts.
-            const float playerYaw = player.getRefData().getPosition().rot[2];
-            mRecoveryDir = chooseRecoverySide(player, playerPos, playerYaw, -mRecoveryDir);
-            mTimeSinceMove = 0.0f; // give the wiggle a chance before re-counting
-            // Re-path too: the snag may have shifted us enough that a new
-            // route opens up.
-            if (!refreshRoute())
+            }
+            if (!beginRecovery(player, playerPos, reversing) || !mBypass.empty() || !refreshRoute())
                 return;
         }
 
-        // Recovery wiggle in progress: jump while sidestepping to pop the
-        // collision capsule free of whatever it's caught on, still creeping
-        // forward toward the goal. We drive the controls here and return early
-        // so the normal steering below doesn't overwrite them. NOTE: the
-        // progress timer keeps running during the wiggle, so a wiggle that
-        // doesn't actually get us closer still counts toward the next attempt /
-        // eventual give-up -- this is what prevents the infinite hop loop.
+        // Pulse the jump once. The movement direction must match the one
+        // checked at takeoff, including the small forward component.
         if (mRecoveryTimer > 0.0f)
         {
             mRecoveryTimer -= dt;
@@ -2978,8 +3532,12 @@ namespace MWAccessibility
             controls->mSideMovement = mRecoveryDir * kRecoverySideStrength;
             controls->mYawChange = 0.0f;
             controls->mPitchChange = 0.0f;
-            controls->mJump = true; // hop over the lip / step
-            controls->mRun = true;
+            controls->mJump = mRecoveryJump && world->isOnGround(player);
+            // Keep the takeoff stance used by getJump. Forcing a run here
+            // can increase the jump impulse after the landing was checked.
+            if (!mRecoveryJump)
+                controls->mRun = true;
+            mRecoveryJump = false;
             controls->mChanged = true;
             return;
         }
@@ -2988,13 +3546,9 @@ namespace MWAccessibility
         // from getting nudged off course by physics. Skipped during the final
         // straight-line approach: rebuildPath() would replace our deliberate
         // straight line with another short navmesh path and we'd never close
-        // the gap. Also throttled on a stable pathgrid route (mStablePath): that
-        // coarse route is correct as built, and re-running it every second
-        // re-inserts the node we just passed -- on steep stairs that flips the
-        // next waypoint back across us and drives a backstep oscillation. We
-        // STILL rebuild the moment the route is consumed (isPathConstructed()
-        // false) or for a moving target (so we keep chasing a wandering NPC);
-        // recovery and arrival logic rebuild on their own when actually needed.
+        // the gap. Keep stable routes through stairs and detours in order.
+        // Periodic replans can put a passed turn back in front of the player.
+        // A moving target, an exhausted path or a recovery still triggers a rebuild.
         if (!mFinalApproach)
         {
             mTimeSinceRepath += dt;
@@ -3003,45 +3557,91 @@ namespace MWAccessibility
             // A swinging door temporarily changes the nearest connected polygon.
             // Keep approaching the original opening until the player clears it.
             const bool suppressPeriodic = (mStablePath || mLastOpenedDoorTimer > 0.f) && !mTargetMoving;
-            if (pathGone || (periodicDue && !suppressPeriodic))
+            // A new physical obstacle can invalidate a previously clear segment.
+            // Seek a fresh route before escalating to a recovery jump.
+            bool obstructed = false;
+            if (mLandRoute && !pathGone && mTimeSinceMove > 0.15f && mTimeSinceRepath > 0.55f
+                && world->isOnGround(player) && mLastOpenedDoorTimer <= 0.f && !mStablePath)
+            {
+                const auto up = osg::Vec3f(0, 0, 48);
+                auto heading = mPathFinder.getPath().front() - playerPos;
+                heading.z() = 0.f;
+                const auto length = heading.normalize();
+                const auto hit = world->getRayCasting()->castRay(
+                    playerPos + up, playerPos + up + heading * std::min(length, 80.f), MWPhysics::CollisionType_World);
+                obstructed = hit.mHit && (mTarget.isEmpty() || hit.mHitObject != mTarget);
+                if (obstructed)
+                    Log(Debug::Info) << "[a11y] autowalk recovery replan at " << playerPos.x() << "," << playerPos.y();
+            }
+            if (pathGone || obstructed || (periodicDue && !suppressPeriodic))
             {
                 mTimeSinceRepath = 0.0f;
                 if (!refreshRoute())
                     return;
+                // Give this new route a chance to clear the obstacle. Repeated
+                // projections from the contact point can reverse the first leg.
+                if (obstructed)
+                    mStablePath = true;
             }
         }
 
         DetourNavigator::AgentBounds bounds = world->getPathfindingAgentBounds(player);
-        DetourNavigator::Flags flags = playerNavigatorFlags();
+        const auto flags = playerNavigatorFlags(mLandRoute);
         MWMechanics::PathFinder::UpdateFlags updateFlags
             = MWMechanics::PathFinder::UpdateFlag_RemoveLoops
             | MWMechanics::PathFinder::UpdateFlag_ShortenIfAlmostStraight;
-        // A conversation spot was checked from its actual position. On stairs
-        // the usual 48-unit tolerance can end the path before we can see the
-        // NPC. The reach check above still lets us stop as soon as we can talk.
-        constexpr float conversationTolerance = 8.f;
+        // The last waypoint can already be offset from the requested point.
+        // Applying the full arrival tolerance again can discard a safe final
+        // segment before the player reaches the target or can interact with it.
+        // The actual arrival check above still stops us as soon as we are close enough.
+        constexpr float approachTolerance = 8.f;
+        const bool closeApproach = mConversationApproach || (mHasPtrTarget && mTarget.getClass().isDoor())
+            || (mLandRoute && exact && !mProgressive);
         const auto& nodes = mPathFinder.getPath();
-        const bool climbing = nodes.size() > 1 && nodes[1].z() - playerPos.z() > 48.f;
+        const bool climbing = nodes.size() > 1 && std::abs(nodes[1].z() - playerPos.z()) > 48.f;
         // Projected shortcuts can cut a ramp crest or skip a turn of a spiral.
         if (climbing || mStablePath)
             updateFlags = 0;
-        mPathFinder.update(playerPos, climbing ? 10.f : kWaypointTolerance,
-            mConversationApproach ? conversationTolerance : kArrivalDistance, updateFlags, bounds, flags);
+        const bool deliberateSwim = !mLandRoute && world->isSwimming(player) && !world->isFlying(player);
+        if (deliberateSwim)
+            updateFlags |= MWMechanics::PathFinder::UpdateFlag_CanMoveByZ;
+        constexpr float turnTolerance = 10.f;
+        float tolerance = climbing ? turnTolerance : kWaypointTolerance;
+        if (mLandRoute && !climbing && nodes.size() > 1 && mTimeSinceMove < 0.25f
+            && horizDistTo(nodes.front()) < tolerance && world->isOnGround(player))
+        {
+            // PathFinder can consume several nearby points at once. Before
+            // cutting a corner, check the approach to the first point it
+            // would keep. An overhang can catch the player during the turn.
+            std::size_t next = 1;
+            while (next + 1 < nodes.size() && horizDistTo(nodes[next]) < tolerance)
+                ++next;
+            const auto surface = walkSurface(*world, player);
+            const float width = 2 * std::max(surface.mHalf.x(), surface.mHalf.y());
+            auto direction = nodes[next] - playerPos;
+            const float distance = direction.normalize();
+            const auto ahead = playerPos + direction * std::min(distance, width);
+            if (!surface.connects(playerPos, ahead))
+            {
+                tolerance = turnTolerance;
+                updateFlags = 0;
+            }
+        }
+        // A step can stop the centre a fraction of a body width short of
+        // the turn. Advance to the climb only on the correct tread.
+        if (climbing && mLandRoute && mTimeSinceMove > 0.25f
+            && std::abs(nodes.front().z() - playerPos.z()) < Constants::sStepSizeUp)
+        {
+            const auto surface = walkSurface(*world, player);
+            const float reach = std::max(surface.mHalf.x(), surface.mHalf.y()) * 0.75f;
+            if (horizDistTo(nodes.front()) < reach && surface.step(playerPos, nodes.front(), false))
+                tolerance = reach;
+        }
+        mPathFinder.update(
+            playerPos, tolerance, closeApproach ? approachTolerance : kArrivalDistance, updateFlags, bounds, flags);
 
-        // The pathfinder reports the path is complete but the tight arrival
-        // check above did not fire. This happens in two distinct cases:
-        //   1. The remaining gap is essentially vertical (an overhead hatch or
-        //      a ledge we can't climb) -- we're horizontally on top of it, so
-        //      that's a genuine arrival.
-        //   2. We followed a PARTIAL path that simply ran out at the navmesh
-        //      boundary, several metres short of the target (e.g. a door up on
-        //      a terrace the navmesh doesn't quite reach). Announcing "arrived"
-        //      here would be a lie -- the player then can't interact because
-        //      the door is still out of activation range.
-        // Distinguish them by the true horizontal distance to the target: if
-        // we're within interaction range it's a real arrival; otherwise we've
-        // gotten as close as the navmesh allows, so face the target and report
-        // the honest remaining distance instead of a false arrival.
+        // A path may end at a projected or partial destination. Verify
+        // interaction from the player's actual position before announcing arrival.
         if (mPathFinder.checkPathCompleted())
         {
             // Progressive mode: completing the path just means we reached the
@@ -3057,7 +3657,6 @@ namespace MWAccessibility
                 if (!rebuildPath())
                 {
                     announceStoppedShort(player, targetPos, horizDistTo(targetPos));
-                    // Arm the teleport escape hatch: a progressive walk that can
                     cancel();
                     return;
                 }
@@ -3068,9 +3667,9 @@ namespace MWAccessibility
             const float trueDist = horizDistTo(targetPos);
             // Waypoints use distance alone. For objects and actors check the
             // actual interaction from here, including walls and floor separation.
-            bool reachOk = mExactArrival ? (trueDist <= arrivalDist) : (trueDist <= reachDist);
-            if (mHasPtrTarget && !mTarget.isEmpty() && (reachOk || mConversationApproach))
-                reachOk = Scanner::isWithinActivationReach(mTarget);
+            const bool reachOk = mHasPtrTarget
+                ? Scanner::isWithinActivationReach(mTarget)
+                : reachedWalkPoint(mWaypointKind, playerPos, targetPos, mEffectiveTarget, arrivalDist, reachDist);
             if (reachOk)
             {
                 // The SECOND arrival site (the route ran short but we are close
@@ -3084,17 +3683,8 @@ namespace MWAccessibility
                 return;
             }
 
-            // The navmesh route ran out short of the target. Before giving up,
-            // try a FINAL STRAIGHT-LINE APPROACH: many targets sit just off the
-            // navmesh on an otherwise walkable floor (doors flush in a wall,
-            // items on the ground past the mesh edge), and a short straight walk
-            // closes that gap. If the target is genuinely unreachable (e.g. up on
-            // a level the navmesh doesn't model), this approach will wedge and
-            // stuck-detection will trigger the honest "couldn't reach" handling
-            // below. We only enter final approach once per walk (mFinalApproach
-            // guards re-entry) and only when the gap is small enough to be
-            // plausibly walkable.
-            //
+            // Some targets sit just beyond the mesh edge on a walkable floor.
+            // Try the final segment once, checking support and clearance.
             // Aim at mEffectiveTarget (the destination SNAPPED to the nearest
             // walkable navmesh point), NOT the raw target origin. This matters
             // for objects whose reference origin is buried inside geometry -- an
@@ -3116,16 +3706,18 @@ namespace MWAccessibility
                 mTimeSinceMove = mTimeSinceProgress = mTimeInOscBubble = 0.f;
                 return;
             }
-            if (!mFinalApproach && trueDist <= kMaxFinalApproach)
+            const auto& finalPoint = exact ? targetPos : mEffectiveTarget;
+            if (!mFinalApproach && trueDist <= kMaxFinalApproach
+                && (!mLandRoute || walkSurface(*world, player).connects(playerPos, finalPoint)))
             {
                 mFinalApproach = true;
                 mPathFinder.clearPath();
-                // For an mExactArrival target the snapped spot is the shaft's
+                // For an exact target the snapped spot is the shaft's
                 // RIM, which is where we already are -- bee-lining at it would
                 // travel nowhere and immediately wedge. The last stretch onto
                 // the axis is a short walk across open floor, so aim at the
                 // true target instead.
-                mPathFinder.buildStraightPath(mExactArrival ? targetPos : mEffectiveTarget);
+                mPathFinder.buildStraightPath(finalPoint);
                 // Fresh progress budget for the straight-line leg.
                 mBestDistToGoal = std::numeric_limits<float>::max();
                 mBestPathRemaining = std::numeric_limits<float>::max();
@@ -3165,6 +3757,8 @@ namespace MWAccessibility
         // mYawChange because controls.mYawChange is what the player-input
         // Lua script applies each frame; writing to MovementSettings
         // directly would be clobbered when that script next runs.
+        if (mPathFinder.getPath().empty())
+            return;
         float desiredYaw
             = mPathFinder.getZAngleToNext(playerPos.x(), playerPos.y());
         float currentYaw = player.getRefData().getPosition().rot[2];
@@ -3489,7 +4083,19 @@ namespace MWAccessibility
             return;
         }
 
-        controls->mMovement = 1.0f; // full forward
+        // Moving at full speed during a hairpin can cross the edge before the
+        // player has turned, particularly on narrow ramps and with speed effects.
+        if (deliberateSwim)
+        {
+            const auto delta = mPathFinder.getPath().front() - playerPos;
+            const float pitch = -std::atan2(delta.z(), std::hypot(delta.x(), delta.y()));
+            world->rotateObject(player, osg::Vec3f(pitch, 0.f, currentYaw), MWBase::RotationFlag_none);
+        }
+        controls->mMovement = std::abs(yawErr) < 0.3f ? 1.f : 0.f;
+        // Turning in place is deliberate. Counting it as a stall can drop
+        // the clearance check at a doorway before the first forward step.
+        if (mLandRoute && controls->mMovement == 0.f)
+            mTimeSinceMove = 0.f;
         controls->mSideMovement = 0.0f;
         controls->mYawChange = yawDelta;
         controls->mPitchChange = 0.0f;

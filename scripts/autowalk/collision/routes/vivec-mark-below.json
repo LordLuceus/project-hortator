@@ -1,0 +1,8 @@
+{
+  "cell": "Vivec, Temple",
+  "start": [31779.3, -101386, 1055],
+  "kind": "nearby",
+  "target": [31779.3, -101386, 3314.82],
+  "expect": "unreachable",
+  "timeout": 25
+}

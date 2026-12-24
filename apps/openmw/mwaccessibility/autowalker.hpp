@@ -3,6 +3,7 @@
 
 #include <deque>
 #include <limits>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -12,6 +13,7 @@
 #include "../mwworld/ptr.hpp"
 #include "verticalshaft.hpp"
 #include "walkreachability.hpp"
+#include "walktarget.hpp"
 
 namespace MWWorld
 {
@@ -35,23 +37,10 @@ namespace MWAccessibility
         /// should announce the failure).
         bool start(const MWWorld::Ptr& target);
 
-        /// Begin walking toward a fixed world position \p target (used for
-        /// scanner waypoints -- map notes and the Mark spot -- which are bare
-        /// positions with no backing object). \p name is spoken in arrival/
-        /// failure messages. Returns false if a path could not be built.
-        ///
-        /// \p exactArrival demands that the player actually reach \p target
-        /// itself, rather than the navmesh-snapped proxy we path to. Normally
-        /// arriving at the proxy is CORRECT -- a door embedded in a wall has an
-        /// unreachable true position, so "arrived" has to mean "standing on the
-        /// walkable spot in front of it". A levitation shaft is the opposite
-        /// case: its interior is an open hole with no floor, so it is never on
-        /// the navmesh and the snap drags the goal out to the shaft's RIM (up
-        /// to kNavMeshSnapRadius away). Accepting that proxy would announce
-        /// "arrived" while the player stands beside the hole rather than in it,
-        /// and then levitating just presses them into the ceiling. Set this
-        /// only for targets whose exact spot is the whole point.
-        bool start(const osg::Vec3f& target, const std::string& name, bool exactArrival = false);
+        /// Begin walking toward a coordinate. The caller specifies whether
+        /// height is known, the destination is a road tile or the precise
+        /// position must be reached. Object targets use the overload above.
+        bool start(const osg::Vec3f& target, const std::string& name, WaypointKind kind = WaypointKind::Nearby);
 
         /// Stops auto-walk and zeroes the player's forward-movement
         /// setting. Safe to call when not active.
@@ -76,8 +65,15 @@ namespace MWAccessibility
         /// done, start the next" from "the player pressed a movement key" or
         /// "we got stuck". Latched on arrival and cleared by the next start().
         bool arrived() const { return mArrivedCleanly; }
-        /// True only when the last walk was rejected before movement by the route check.
+        /// A route check failed, either at startup or during a replan.
         bool unreachable() const { return mUnreachable; }
+        /// Recovery ended because no safe movement was available.
+        bool stoppedForSafety() const
+        {
+            return !mActive
+                && (mBlockage.mType == WalkBlockage::Type::Obstacle || mBlockage.mType == WalkBlockage::Type::Shore
+                    || mBlockage.mType == WalkBlockage::Type::Hazard);
+        }
         std::string routeFailure(const std::string& name) const;
 
         /// Suppress the spoken "Arrived at X." for the current walk.
@@ -117,6 +113,9 @@ namespace MWAccessibility
         bool navMeshReadyForPlayer() const;
         // Reset all progress / stuck / recovery state for a fresh walk.
         void resetProgress();
+        // A new leg of the same walk must retain health history and safe ground.
+        void resetLeg();
+        bool checkHazard(const MWWorld::Ptr& player, const osg::Vec3f& pos, float dt);
         // Scan the freshly-built path for hazards (deep water crossings and
         // steep drops) and, if any are found, speak a single up-front warning so
         // the player can prepare (Levitation / Water Walking) or cancel. Called
@@ -240,10 +239,7 @@ namespace MWAccessibility
         MWWorld::Ptr mTarget;
         osg::Vec3f mTargetPos;
         bool mHasPtrTarget = true;
-        // Set by start(pos, name, exactArrival) for targets whose exact spot is
-        // the point of the walk (levitation shafts). Suppresses accepting the
-        // navmesh-snapped proxy as arrival; see the start() overload's comment.
-        bool mExactArrival = false;
+        WaypointKind mWaypointKind = WaypointKind::Nearby;
         // The destination actually fed to the pathfinder: the requested target
         // position snapped to the nearest walkable navmesh point (see
         // kNavMeshSnapRadius). Refreshed every rebuildPath(). Falls back to the
@@ -270,16 +266,17 @@ namespace MWAccessibility
         float mPartialWait = 0.f;
         unsigned mPartialRetries = 0;
 
-        // Set when the current route came from the hand-authored pathgrid
-        // fallback (rebuildPath adopted it because the navmesh route fell short
-        // in a multi-level interior). Such routes are COARSE and, crucially,
-        // rebuilding them every frame-second re-inserts the node we just passed,
-        // which on steep stairs makes the "next" waypoint flip back and forth
-        // across the player and drives a backstep oscillation. So while this is
-        // set we SUPPRESS the periodic re-path and just follow the route we have
-        // (we still re-path when the path is consumed, on recovery, or for a
-        // moving target). Recomputed on every rebuildPath.
+        // Preserve the sequence of turns on multi-level routes, validated
+        // pathgrid links and local detours until movement stops or the target moves.
         bool mStablePath = false;
+        bool mLandRoute = false;
+        bool recoverShore(const MWWorld::Ptr& player, const osg::Vec3f& pos, float dt);
+        bool mLeavingWater = false;
+        int mShoreAttempts = 0;
+        std::optional<osg::Vec3f> mShore;
+        float mBestShoreDistance = 0.f;
+        float mSwimTime = 0.f;
+        float mSwimStall = 0.f;
         // Re-evaluate the conversation spot if a moving NPC forces a new path.
         bool mConversationApproach = false;
 
@@ -350,8 +347,8 @@ namespace MWAccessibility
         // we instead snap to the HIGHEST point in the trail within the last
         // kSafeTrailWindow seconds -- the crest the player crossed safely before the
         // descent. mWalkClock accumulates dt; mPrevZ/mHasPrevZ derive vertical
-        // velocity (the engine doesn't hand us fall speed here). All reset in
-        // resetProgress.
+        // velocity. Preserve this ground through a swim and any damage burst
+        // so the hazard check can still use it on the first frame back ashore.
         std::deque<std::pair<float, osg::Vec3f>> mSafeTrail;
         float mWalkClock = 0.0f;
         float mPrevZ = 0.0f;
@@ -389,43 +386,41 @@ namespace MWAccessibility
         osg::Vec3f mOscAnchor;
         float mTimeInOscBubble = 0.0f;
 
-        // Stuck-recovery state. When we stop making progress we enter a short
-        // recovery "wiggle" (jump + sidestep) instead of aborting outright; see
-        // kRecoveryDuration / kMaxRecoveryAttempts. mRecoveryTimer counts down
-        // the current wiggle (0 == not recovering); mRecoveryAttempts counts how
-        // many we've tried since last making real progress; mRecoveryDir
-        // alternates the sidestep direction (+1 / -1) each attempt.
+        // A recovery budget belongs to one obstacle. Small back-and-forth
+        // movements and path length changes must not grant fresh attempts.
+        bool mRecoveryJump = false;
+        bool beginRecovery(const MWWorld::Ptr& player, const osg::Vec3f& pos, bool oscillating);
+        osg::Vec3f mRecoveryOrigin;
+        osg::Vec3f mLastHeading;
+        int mReversals = 0;
         float mRecoveryTimer = 0.0f;
         int mRecoveryAttempts = 0;
-        float mRecoveryDir = 1.0f;
+        float mRecoveryDir = 0.f; // Last sidestep at this obstacle, or zero before the first try.
         bool tryBypass(const MWWorld::Ptr& player, const osg::Vec3f& position);
         std::deque<osg::Vec3f> mBypass;
         float mBypassTime = 0.f;
 
-        // Step-charge maneuver. A step just above the engine's 34-unit auto-step
-        // limit routes fine (Recast allows it) but the physics stepper won't lift
-        // the actor over it from a standstill -- and a jump in place only pogos,
-        // because clearing a step needs HORIZONTAL momentum (a running start), not
-        // just height. Confirmed at a raised Wolverine Hall door: from a dead stop
-        // at the base the walker hopped forever, but a manual ~10 m walk-back then
-        // charge sailed up at 500+ u/s. So we automate that: on detecting the
-        // wedged-at-a-climbable-step signature we reverse a few metres down the
-        // path we just travelled (BackOff) to open runway, then sprint forward
-        // (Charge) to mount it with momentum, hopping at contact. Capped retries;
-        // if it still fails, normal stuck handling takes over (teleport fallback).
+        // A short, elevated tread can be reached with a standing hop.
+        // Taller flights may need room to back up and charge the first lip.
         enum class StepCharge
         {
             None,
             BackOff,
-            Charge,
+            Align,
+            Takeoff,
+            Flight,
+            Hop,
         };
         StepCharge mStepChargePhase = StepCharge::None;
         float mStepChargeTimer = 0.0f; // time in the current phase
         osg::Vec3f mStepChargeAnchor; // position at phase start (measures distance/rise)
         int mStepChargeAttempts = 0; // back-off+charge cycles since last progress
-        // Pulses the contact-hop during a charge: a jump only re-fires when the
-        // actor is grounded, so we throttle rather than hold mJump every frame.
-        float mStepHopCooldown = 0.0f;
+        // Steering may resume only after the checked runout and touchdown.
+        float mStepChargeYaw = 0.f;
+        float mStepChargeSpeed = 0.f;
+        float mStepChargeJump = 0.f;
+        float mStepChargeDuration = 0.f;
+        bool updateStepCharge(const MWWorld::Ptr& player, const osg::Vec3f& pos, float dt);
 
         // --- Flying shaft-seeking descent -------------------------------------
         // Mirror of the vertical-first climb, for targets BELOW us while

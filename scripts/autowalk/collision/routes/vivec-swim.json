@@ -1,0 +1,8 @@
+{
+  "cell": "Vivec, Foreign Quarter",
+  "start": [33284, -79391, -121],
+  "kind": "door",
+  "target": [31353.1, -79744, 3449.13],
+  "timeout": 200,
+  "expect": "safe-stop"
+}

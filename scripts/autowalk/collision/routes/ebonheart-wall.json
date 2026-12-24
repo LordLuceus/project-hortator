@@ -1,0 +1,10 @@
+{
+  "cell": "Old Ebonheart, Docks",
+  "start": [58267.4, -144903, 261.27],
+  "target": [56255.69, -144636.12, 1745.6],
+  "kind": "object",
+  "tolerance": 3,
+  "timeout": 180,
+  "record": "barrel_01_arrows",
+  "expect": "unreachable"
+}

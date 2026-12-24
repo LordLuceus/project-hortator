@@ -1,0 +1,8 @@
+{
+  "cell": "Vivec, Foreign Quarter",
+  "start": [36100, -75714, 202],
+  "kind": "point",
+  "target": [36112, -75404, 253],
+  "expect": "safe-stop",
+  "timeout": 20
+}

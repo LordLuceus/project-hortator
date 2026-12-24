@@ -3233,9 +3233,10 @@ namespace MWAccessibility
                 }
             }
         }
-        // A recessed door can sit behind the collision hull of its frame. Accept
-        // only an exact first visible hit within reach, as for manual activation.
-        if (target.getClass().isDoor() && !standingPosition)
+        // A recessed door can sit behind the collision hull of its frame.
+        // Cast from the proposed eye position when planning, just as at
+        // activation. Only a first visible hit on the selected door counts.
+        if (target.getClass().isDoor())
         {
             osg::Vec3f aim = bounds.center();
             aim.z() = std::clamp(from.z(), bounds.zMin(), bounds.zMax());
@@ -3407,7 +3408,7 @@ namespace MWAccessibility
                 speak(wp->mName + " is in " + where + "; cannot walk there from here.");
                 return;
             }
-            if (mAutoWalker.start(wp->mPosition, wp->mName, wp->mExactArrival))
+            if (mAutoWalker.start(wp->mPosition, wp->mName, wp->mKind))
             {
                 // Horizontal distance, matching the scanner/auto-walk convention.
                 osg::Vec3f d = wp->mPosition - playerPos;
@@ -5528,6 +5529,7 @@ namespace MWAccessibility
         for (const auto& note : notes)
         {
             Waypoint wp;
+            wp.mKind = WaypointKind::Map;
             wp.mName = note.mText.empty() ? std::string("Note") : note.mText;
 
             // A note is reachable when it lives in the SAME worldspace as the
@@ -5671,7 +5673,7 @@ namespace MWAccessibility
                 wp.mReachable = true;
                 // Standing at the rim is not good enough here: levitating from
                 // beside the shaft just presses the player into the ceiling.
-                wp.mExactArrival = true;
+                wp.mKind = WaypointKind::Exact;
                 out.push_back(std::move(wp));
             }
         }
@@ -5772,6 +5774,7 @@ namespace MWAccessibility
         for (const auto& loc : locations)
         {
             Waypoint wp;
+            wp.mKind = WaypointKind::Map;
             wp.mName = loc.mName;
             // Use the player's Z for bearing/elevation audio; the pathfinder
             // snaps to navmesh height once we actually walk there.
@@ -5828,7 +5831,7 @@ namespace MWAccessibility
         // rather than wedging against an obstacle over its mathematical centre.
         const std::string label
             = MyGUI::LanguageManager::getInstance().replaceTags("#{Interface:RoadCheckpoint}").asUTF8();
-        if (!mAutoWalker.start(target, label, /*exactArrival=*/false))
+        if (!mAutoWalker.start(target, label, WaypointKind::Road))
             return false;
         mAutoWalker.setSilentArrival(true);
         return true;

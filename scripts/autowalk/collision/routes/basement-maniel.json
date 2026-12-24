@@ -1,0 +1,8 @@
+{
+  "cell": "Old Ebonheart, Guild of Mages: Basement",
+  "start": [4588.59, 3718.25, 15233],
+  "target": [3901.57, 3970.15, 15232],
+  "kind": "door",
+  "tolerance": 2,
+  "timeout": 25
+}

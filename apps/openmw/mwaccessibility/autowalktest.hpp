@@ -25,6 +25,7 @@ namespace MWAccessibility
             Loading,
             Settling,
             Walking,
+            CheckingStop,
             Opening,
             Closing,
             WaitingForDialogue,
@@ -44,6 +45,9 @@ namespace MWAccessibility
         float mTimeout;
         float mElapsed = 0;
         float mNextSample = 0;
+        bool mMoved = false;
+        bool mGround = false;
+        float mTraceJumpUntil = 0;
         Stage mStage = Stage::Loading;
     };
 }

@@ -17,6 +17,199 @@ For a short stock check, run the two directions of the main quest walk.
 python scripts/autowalk/collision/run.py --cases andrano-skull andrano-exit --configs off1
 ```
 
+### Vivec descent
+
+These three optional Morrowind cases target Adondasi Sadalvel in a neighboring exterior cell.
+Rebuild the engine with the cross-cell test harness before running them. Each trial starts
+independently and must open dialogue. All three are expected to succeed, so the runner reports
+an unresolved stall as a failure. The original report used stock Rotating Box.
+
+```powershell
+$cases = 'vivec-sadalvel-plaza', 'vivec-sadalvel-retry', 'vivec-sadalvel-east'
+python scripts/autowalk/collision/run.py --cases $cases --configs off1 --fps-limit 300
+```
+
+- `vivec-sadalvel-plaza` begins outside the Foreign Quarter Plaza after leaving the building.
+- `vivec-sadalvel-retry` starts near the upper ramp where restarting auto-walk failed again.
+- `vivec-sadalvel-east` begins after the player's manual move. This checks whether the rest
+  of the descent works from the successful approach.
+
+The positions come from the original route log, which does not record initial facing.
+Each trial starts facing north. The 300 fps cap reproduced the reported stall near the upper ramp.
+Compare the first turn toward the descent in `trace.csv` and look for repeated step charges in
+`openmw.log`. A path with zero horizontal shortfall can still lead to a stall on the wrong level.
+For another descent, run `--cases pelagiad-down --configs off1 --repeat 5`
+with and without `--walk`. The last arch after the spiral staircase can catch
+an upper corner of the player's collision box. A successful trip must also
+reach the waypoint beyond the arch. These checks leave the historical
+35-route comparison unchanged.
+
+### Waterfront, swimming and stacked destinations
+
+These are optional, independent cases. Start with `--configs off0 off1 off2` for the
+three stock collision shapes. Repeat with `--walk` and with `--configs on1 --mod $mod`
+for the narrower body. A talk case must open dialogue. A door or object must be
+within activation reach. Disconnected destinations require an explicit
+`unreachable` result before movement. A blocked deck or lack of a way ashore
+requires `safe-stop`. The runner checks `refusal_reason` for the interface localization key
+that explains the obstruction, disconnected level or lack of a shore. A timeout,
+generic stop or abnormal game exit fails either check.
+
+| Cases | What to check |
+|---|---|
+| `sadrith-arethi`, `hermitage-exit`, `hermitage-retry` | Talk to Gals Arethi across exterior cells and climb to the Hermitage exit from both recorded starts. |
+| `vivec-boat`, `vivec-waterfront` | Reach the Foreign Quarter Plaza from two approaches without swimming. |
+| `vivec-upper-turn` | Follow the turn under the overhang on the upper walkway without jumping or stalling. |
+| `vivec-alvela`, `vivec-below` | Refuse an on-foot trip to the floating Ministry of Truth from the original approach and directly below. |
+| `bank-upstairs`, `bank-below`, `bank-activate-above` | Take stairs to Phedre Briricca, including from underneath. Direct activation through the floor must fail. |
+| `ebonheart-guild`, `ebonheart-direct`, `ebonheart-house` | Reach the Guild of Mages from the lower Harbor Offices and on the short final approach. Also try the route to Cyrtus Clagno's house. |
+| `ebonheart-barrel`, `ebonheart-wall`, `ebonheart-harbor` | Stop safely when there is no connected route to the higher level. |
+
+The disconnected approaches must stop within 15 seconds and remain at the start.
+On the Sadalvel, upper turn and basement routes the runner flags more than
+eight seconds inside a 160-unit radius. These routes and the Pelagiad and
+Arkngthand descents also fail on two reversals within five seconds. The
+runner compares three-dimensional movement over at least 40 units each way,
+so turning in place doesn't count. The upper turn and basement cases must
+also finish without jumping. Look for `reversals` (times in seconds),
+`longest_pause`, `max_displacement` and `progress_error` in the summary.
+
+The bank, Old Ebonheart and basement cases require Tamriel Rebuilt. For
+`vivec-retreat` and `vivec-retreat-swim`, enable OAAB Data and OAAB Brother Junipers Twin Lamps. If they
+are absent from your usual profile, pass each plugin's path to `--addon` in load
+order. This adds the containing data directories and plugins to the test profile.
+
+```powershell
+python scripts/autowalk/collision/run.py --cases sadrith-arethi hermitage-exit hermitage-retry balmora-east --configs off0 off1 off2
+python scripts/autowalk/collision/run.py --cases vivec-boat vivec-waterfront --configs off1 --walk
+python scripts/autowalk/collision/run.py --cases vivec-upper-turn --configs off1 --walk --repeat 6
+python scripts/autowalk/collision/run.py --cases vivec-retreat vivec-retreat-swim --configs off1 --addon $oaab --addon $twinLamps
+python scripts/autowalk/collision/run.py --cases vivec-alvela vivec-below bank-upstairs bank-below --configs off1
+python scripts/autowalk/collision/run.py --cases ebonheart-barrel ebonheart-wall ebonheart-guild ebonheart-direct ebonheart-house --configs off2
+```
+
+Use `--obstruct` to place a crate after the route is planned. A single crate
+faces the approaching player to prevent a glancing contact at high speed.
+The test must record a recovery after the obstruction appears. An ordinary detour with
+no recovery fails the check. If a jump occurs, the trace must also show the
+player landing on solid ground. The runner probes both sides for deep water
+before the crate appears. Vivec is exposed on both sides. At Sadrith Mora
+the nearer edge is on the right going out and on the left coming back.
+The Ebonheart quay and Balmora bridge provide supported crossings. The
+Pelagiad road supplies an inland control.
+`vivec-blocked` closes the full width of the dock and requires a safe stop
+within 15 seconds without jumping. Set `--speed 300` to raise the Speed
+attribute from 100 for a fast movement test. The runner verifies the
+character's running speed, about 678 game units per second at Speed 300
+and 339 at Speed 100. It does not equip any items.
+
+```powershell
+$cases = 'vivec-dock', 'sadrith-quay', 'sadrith-reverse', 'ebonheart-quay', 'balmora-east', 'pelagiad-path', 'vivec-blocked'
+python scripts/autowalk/collision/run.py --cases $cases --obstruct --configs off1 on1 --mod $mod --speed 300
+python scripts/autowalk/collision/run.py --cases sadrith-shore sadrith-entry vivec-shore vivec-swim vivec-dive --configs off1 --fatigue 10
+```
+
+Both shore routes must leave the water and finish the trip. In `sadrith-entry`
+the fixture moves the player from land to the submerged `sadrith-shore` start
+during an active walk. It must resume the original trip with no new command.
+`vivec-retreat-swim` starts submerged and must reach Stendarr's Retreat after
+climbing out. `vivec-swim` starts below the Plaza
+with no nearby exit. `vivec-dive` must stay in the water and reach the
+underwater point. The runner requires positive breath and fatigue during the
+swim and positive fatigue on reaching land. Check `min_swim_fatigue`,
+`shore_seconds` and `shore_fatigue` alongside the whole trip's `min_fatigue`.
+Always Run can drain fatigue after the player is back on land.
+The summary also records starting and minimum health, jump inputs and landings.
+`recovered` indicates that the walker attempted recovery. See `recovery_actions`
+for the ordered decisions, including step-charge and shore events. Check `passed`
+for the actual outcome. Health loss is checked during simulation and again
+against the movement trace.
+For obstructed runs,
+`water_left` and `water_right` give the first exposed distance in game units.
+Zero means the probes found no deep water within 500 units. Check the timed samples in
+`trace.csv` alongside `openmw.log` for individual steering decisions.
+
+### Step jumps and damaging water
+
+Run the following cases with and without `--walk`. They create their own test conditions in fresh
+profiles. Leave `--obstruct` off.
+
+```powershell
+$steps = 'vivec-charge', 'vivec-charge-turn', 'vivec-charge-edge'
+python scripts/autowalk/collision/run.py --cases $steps --configs off1
+python scripts/autowalk/collision/run.py --cases $steps --configs off1 --walk
+python scripts/autowalk/collision/run.py --cases sadrith-hazard vivec-hazard sadrith-entry vivec-shore vivec-dive --configs off1
+```
+
+The two Vivec decks use crates over deep water. After planning, the fixture adds a raised lip.
+A downward cast checks the surface ahead. All three routes must engage step-charge recovery at the lip.
+On the longer deck the trace must show a single jump, a running takeoff and a landing on the
+raised surface. The `vivec-charge-turn` variant rotates the player during the reverse. It must
+show realignment before takeoff. The runner compares yaw, turn input, stance and lateral drift
+with the checked heading and duration. See `jumps` in `summary.json` for the input, takeoff, landing and hold time.
+On the shorter deck the checked run would carry the player over water. The player must stay grounded
+and stop within six seconds. Swimming and damage fail all three cases.
+
+Both hazard routes start on land and enter water during a walk. The fixture takes 4 health points
+three times. In Sadrith Mora all three ticks occur while swimming. In Vivec the first hit occurs
+while swimming and the last after reaching shore. Only these cases require 12 points of controlled health loss,
+one hazard arrest, the hazard announcement key and a return to the original dry ground. Check
+`distance_to_pre_swim_ground` after physics settles. Any extra damage or combat hit fails the check.
+
+### Waypoints and road checkpoints
+
+Test Mark and Back with matching horizontal coordinates on different floors. The lighthouse climb
+and the inaccessible mark above Vivec use Morrowind. The bank routes require Tamriel Rebuilt.
+
+```powershell
+$saved = 'bank-mark', 'bank-back', 'lighthouse-mark', 'vivec-mark-below'
+python scripts/autowalk/collision/run.py --cases $saved --configs off1
+python scripts/autowalk/collision/run.py --cases $saved --configs off1 --walk
+```
+
+The bank routes must use the stairs in both directions. The player can stop beside the saved
+position, within the fixture's horizontal tolerance. At the bank and the lighthouse, the walk
+must end on the ground within 48 units of the saved height. In Vivec, expect `AutoWalkUnsafe`
+before moving.
+
+For the tight lower doorway, compare the walk to Phedre with a walk to the saved spot upstairs.
+With stock Cylinder, the player starts facing away from the door and needs time to turn.
+Check for dialogue or arrival on the upper floor on every attempt.
+
+```powershell
+python scripts/autowalk/collision/run.py --cases bank-below bank-mark --configs off2 --walk --repeat 3
+```
+
+Run the following controls to check the other waypoint types.
+
+```powershell
+$points = 'pelagiad-map-up', 'pelagiad-map-down', 'pelagiad-exact-level', 'pelagiad-road-centre'
+python scripts/autowalk/collision/run.py --cases $points --configs off1
+python scripts/autowalk/collision/run.py --cases $points --configs off1 --walk
+```
+
+Both map walks must change elevation by over 300 units and finish on the ground near the pin.
+The exact coordinate at the downhill pin with the uphill elevation must be refused before moving.
+The road fixture covers a painted tile centre before planning, confirms the obstruction with a ray
+and requires a walk to a clear approach within the 384-unit checkpoint. Run the bank, Alvela and
+Ebon Tower cases alongside these to check interaction reach and disconnected levels.
+
+### Open door panels and followers
+
+Run each basement approach with the side door initially shut and with
+`--open-door panel`. Compare with `andrano-pit-return --open-pit` and
+`andrano-chapel-return --open-door chapel`. Repeat at both paces.
+To test with Arvesa, supply the plugin paths below or enable the plugins in
+the inherited profile. The runner checks that the specified actor is actually
+following the player at the start of the walk.
+
+```powershell
+$cases = 'basement-maniel', 'basement-retry'
+python scripts/autowalk/collision/run.py --cases $cases --configs off0 off1 off2
+python scripts/autowalk/collision/run.py --cases $cases --configs on1 --mod $mod --open-door panel --walk
+python scripts/autowalk/collision/run.py --cases $cases --configs on1 --mod $mod --open-door panel --addon $oaab --addon $arvesa --addon $arvesaTR --follower OR_Vess
+```
+
 ### Bank regressions
 
 These optional cases require Tamriel Rebuilt. The stair door starts shut. Run
@@ -29,7 +222,13 @@ python scripts/autowalk/collision/run.py --cases bank-entrance-renee bank-renee-
 python scripts/autowalk/collision/run.py --cases bank-entrance-accius bank-entrance-marlena bank-locked-cell bank-activate-above --configs off0
 ```
 
-The last command checks dialogue, a locked cell and an activation through a
+On the way back from Renee, the open stair door can swing across the path
+to a planned jump. Check the sequence with
+`--cases bank-renee-exit --configs off1 --open-door bar --repeat 3`.
+Inspect `autowalk open panel bypass` and `autowalk planned passage jump`
+in the engine log.
+
+The last command in the example checks dialogue, a locked cell and an activation through a
 solid floor. The expected results for the last two are `unreachable` and `blocked`.
 
 ### Full comparison
@@ -73,7 +272,12 @@ python scripts/autowalk/collision/run.py --mod $mod --cases arkngthand-descent a
 ```
 
 The other controls use the same fixture. `arkngthand-return` starts the climb facing north at
-the doorway arrival coordinates instead of the logged position. `andrano-archer` and
+the doorway arrival coordinates instead of the logged position. To check for
+sliding along the lip of a step, run
+`--cases arkngthand-return --configs off2 --walk --fps-limit 300 --repeat 3`.
+The walker must finish the climb even if it needs a standing hop.
+
+`andrano-archer` and
 `andrano-shrine` use the pit routes' starts and target the defeated archer and the shrine
 by their scanner references. They also support `--open-pit`. `mzahnch-up` and `mzahnch-down`
 go between the two load doors in Mzahnch. The descent checks for a drop even if the player
@@ -158,7 +362,14 @@ lower or higher limits. The cap appears in both result files. Actual rendering r
 
 The fixture leaves defeated creatures in the five tombs and Mzahnch, along with three defeated smugglers
 and a rat in Addamasartus. It leaves the captives alone. Mzahnch, the cave and all tombs except Andrano
-use a fixed seed for leveled creatures.
+use a fixed seed for leveled creatures. Both routes to Stendarr's Retreat use the same
+seed (19). The land route can involve wading, with live slaughterfish in the shallows.
+Swimming and mid-trip water entry fixtures leave standard and small slaughterfish
+defeated. To isolate movement after an attack on a wading route, repeat the same command
+with `--clear-fish`. Keep both results. The summary records the fixture setting in
+`clear_fish` and the number of incoming hits in `combat_hits`. The safety script logs
+the attacker. Health loss fails all runs except the two controlled
+[damaging water cases](#step-jumps-and-damaging-water).
 Clearing a cell by disabling actors can change which navigation meshes the engine generates.
 The normal runs start with doors in their original states. For separate checks of door timing, run
 
@@ -227,9 +438,10 @@ opening over 35 units above floor level. A `detour` passes outside the opening. 
 the position. Confirm jumps separately if they matter to the comparison. In Balmora the player
 also has to cross the middle of the bridge near (−19296, −12960) at a height above 180.
 
-After placement the safety script watches for an airborne drop over 200 units, health loss over 0.1
-and swimming. Each of these, a fall arrest or a hazard arrest fails the trial even when the engine
-reports arrival. Check `passed` alongside `status` in the summary. The CSV counts affected trials.
+After placement the safety script watches for an airborne drop over 200 units, health loss over 0.001
+and swimming. These events and either type of safety arrest fail the ordinary land routes even when
+the engine reports arrival. The water cases check for swimming and the two hazard cases require their
+specific damage and arrest. Check `passed` alongside `status` in the summary. The CSV counts affected trials.
 Hazard arrest can activate after the character takes damage on landing. A walk that reaches a landing
 can still fail the door interaction. A missing navigation mesh can make the actor aim straight through
 a wall. Neither failure proves the player is physically too wide.

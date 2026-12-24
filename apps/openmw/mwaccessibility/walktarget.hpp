@@ -1,10 +1,49 @@
 #ifndef OPENMW_MWACCESSIBILITY_WALKTARGET_H
 #define OPENMW_MWACCESSIBILITY_WALKTARGET_H
 
+#include "roadroutes.hpp"
+
 #include <osg/Vec3f>
+
+#include <cmath>
+#include <optional>
 
 namespace MWAccessibility
 {
+    enum class WaypointKind
+    {
+        Nearby, // A position with a real height, such as a Mark.
+        Map, // Notes and discovered locations store only XY.
+        Road, // A tile with a terrain-height hint.
+        Exact // Shafts require the actual three-dimensional position.
+    };
+
+    // Use the same rule to validate a proposed endpoint and to finish a
+    // route. While following it, keep aiming for the closer approach.
+    inline bool reachedWalkPoint(WaypointKind kind, const osg::Vec3f& feet, const osg::Vec3f& target,
+        const osg::Vec3f& approach, float tolerance, std::optional<float> endRange = std::nullopt)
+    {
+        if (kind == WaypointKind::Exact)
+            return (feet - target).length2() <= tolerance * tolerance;
+        // Mark and Back can finish beside the saved spot, but only on its
+        // level. Neither a wider search nor a snapped approach changes that Z.
+        if (kind == WaypointKind::Nearby && std::abs(feet.z() - target.z()) > tolerance)
+            return false;
+
+        const osg::Vec2f pos(feet.x(), feet.y());
+        const osg::Vec2f goal(target.x(), target.y());
+        if (kind == WaypointKind::Road)
+        {
+            if (!roadCheckpointReached(roadTileAt(goal), pos))
+                return false;
+            if (endRange)
+                return true;
+        }
+        const float range = endRange.value_or(tolerance);
+        return (pos - goal).length2() <= range * range
+            || (pos - osg::Vec2f(approach.x(), approach.y())).length2() <= tolerance * tolerance;
+    }
+
     // On a sustained uphill bend the actor needs to get the trailing edge of
     // the body over the lip before turning. Leave room for waypoint tolerance.
     inline osg::Vec3f uphillTurnOffset(const osg::Vec3f& previous, const osg::Vec3f& turn,
@@ -36,6 +75,15 @@ namespace MWAccessibility
             return false;
         const auto nearest = along >= segment.length2() ? next : node + segment * (along / segment.length2());
         return (player - nearest).length2() <= tolerance * tolerance;
+    }
+
+    // A link to the pathgrid can run past the player and double back.
+    // The entry must lie between the turn and the player, and the return
+    // leg must pass through the player's position on the same level.
+    inline bool retracesWalkStart(const osg::Vec3f& player, const osg::Vec3f& entry, const osg::Vec3f& turn,
+        const osg::Vec3f& next, float tolerance)
+    {
+        return passedWalkWaypoint(entry, turn, player, tolerance) && passedWalkWaypoint(player, turn, next, tolerance);
     }
 
     // The projected route can end at the boundary of the currently loaded tiles.

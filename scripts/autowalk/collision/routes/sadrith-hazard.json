@@ -1,0 +1,8 @@
+{
+  "cell": "Sadrith Mora",
+  "start": [143113, 40425, 11],
+  "kind": "point",
+  "target": [143300, 40630, 52],
+  "timeout": 20,
+  "expect": "safe-stop"
+}

@@ -1,0 +1,7 @@
+{
+  "cell": "Seyda Neen, Lighthouse",
+  "start": [-72, -44, -800],
+  "kind": "nearby",
+  "target": [-72, -44, -396],
+  "timeout": 40
+}

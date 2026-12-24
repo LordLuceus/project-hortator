@@ -6,8 +6,9 @@ local t = 0
 local started = false
 local checked = false
 
--- Door pivots in Andrano. Two rooms share the same x and y on different floors.
+-- Use all three coordinates because two rooms in Andrano share x and y on different floors.
 local pivots = {
+    panel = {{4098.18, 3781.25, 15232}},
     pit = {{2752, 6908, 14016}, {2880, 6148, 14016}},
     chapel = {{3196, 5568, 13248}},
     lower = {{1600, 6404, 13632}},
@@ -52,15 +53,17 @@ return {engineHandlers = {onUpdate = function(dt)
         started = true
         for _, door in ipairs(player.cell:getAll(types.Door)) do
             if matches(door.position) then
-                door:activateBy(player)
+                if open then door:activateBy(player) end
                 doors[#doors + 1] = door
             end
         end
     elseif t >= 4.5 then
         for _, door in ipairs(doors) do
             local yaw = door.rotation:getYaw()
-            local alignment = doorSetup == 'chapel' and math.sin(yaw) or math.cos(yaw)
-            if math.abs(alignment) > 0.999 then
+            local alignment = (doorSetup == 'chapel' or doorSetup == 'panel') and math.sin(yaw) or math.cos(yaw)
+            if not open and math.abs(alignment) < 0.01 then
+                print('Collision closed ' .. doorSetup .. ' door', door.position)
+            elseif open and math.abs(alignment) > 0.999 then
                 print('Collision open ' .. doorSetup .. ' door', door.position)
             end
         end
