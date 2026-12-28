@@ -1,0 +1,7 @@
+{
+  "cell": "Buckmoth Legion Fort, Interior",
+  "start": [550, -30, -127],
+  "kind": "activate",
+  "record": "chest_small_02_ingfine3",
+  "target": [678.64, -30.07, -108.14]
+}

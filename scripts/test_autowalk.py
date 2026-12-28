@@ -36,8 +36,10 @@ def read_route(path):
     actions = ("delay", "confirm", "cancel", "move", "repeat", "reselect", "advance", "hud", "map-hud", "map-cancel")
     if not isinstance(choices, list) or any(c not in actions for c in choices):
         raise ValueError(f"{path}: expected a list of crossing actions ({', '.join(actions)})")
-    outcomes = ("pass", "blocked") if route["kind"] == "activate" else (
+    outcomes = ("pass", "blocked", "out-of-reach") if route["kind"] == "activate" else (
         "pass", "unreachable", "safe-stop", "confirmation-required", "cancelled")
+    if route["kind"] == "object":
+        outcomes += ("in-place",)
     if route.get("expect", "pass") not in outcomes:
         raise ValueError(f"{path}: expect must be one of {', '.join(outcomes)}")
     if "record" in route and (route["kind"] in ("point", "nearby", "map", "road") or not isinstance(route["record"], str)
@@ -110,6 +112,8 @@ def run_route(engine, profile, route, visible, *, config="", settings="", fps_li
             seconds = float(elapsed)
             if not math.isfinite(seconds) or seconds < 0:
                 raise ValueError
+            if route.get("expect") == "in-place" and status == "pass" and seconds == 0:
+                status = "in-place"
         except ValueError:
             status, seconds = "invalid-result", None
     return status, seconds, process.returncode

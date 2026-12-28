@@ -806,7 +806,10 @@ side.
 - On arrival it announces "Arrived at *name*." A person or object must be
   within reach, even when you're directly above or below it. If auto-walk
   can't find a safe route to that level, it stops and tells you.
-  It checks for a door or item within reach as you take the last step.
+  If you can already reach an item or container, even through an open
+  shelf, auto-walk announces arrival without moving. Press **Space** to
+  interact with it. Auto-walk also checks for a door or item within reach
+  as you take the last step.
   If you still stop just short, it checks whether you can take one
   more step on solid ground to get within reach.
   On a slope you may be standing above or below the expected spot.

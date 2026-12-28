@@ -1,0 +1,8 @@
+{
+  "cell": "Ervas Dalveni's Shack",
+  "start": [4021.767, 4258.209, 14724.181],
+  "kind": "object",
+  "record": "de_p_chest_02_gold_50",
+  "target": [4130.21, 4162.34, 14741.2],
+  "expect": "in-place"
+}

@@ -865,6 +865,13 @@ namespace MWAccessibility
         // it's a wandering actor that has since moved (see mTargetMoving).
         mTargetStartPos = targetPosition();
         beginTrace();
+        // An item inside furniture may have no walkable point at its
+        // position. Prefer the current spot if we can already interact.
+        if (!target.getClass().isActor() && !target.getClass().isDoor() && Scanner::isWithinActivationReach(target))
+        {
+            arrive();
+            return true;
+        }
         if (kLogShaftDiag)
             Log(Debug::Warning) << "[a11y] shaftdiag: BUILD archShaft=" << (kUseArchitectureShaft ? 1 : 0)
                                 << " walkTo=" << mTargetName;

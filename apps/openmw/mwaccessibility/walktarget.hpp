@@ -95,6 +95,28 @@ namespace MWAccessibility
         return exterior && !finalApproach && remaining > 700.f && retries < 8;
     }
 
+    // A single collision hull can cover several open shelves. Aim through
+    // the centre and above/below it to see past a shelf lip. Cast to the
+    // reach limit so even a hit beyond the aim point must be in range.
+    template <class HitsTarget>
+    bool visibleActivationSurface(const osg::BoundingBox& bounds, const osg::Vec3f& eye, float reach, bool door,
+        HitsTarget hitsTarget)
+    {
+        const auto visible = [&](const osg::Vec3f& aim) {
+            auto direction = aim - eye;
+            return direction.normalize() > 0.f && hitsTarget(eye, eye + direction * reach);
+        };
+        auto centre = bounds.center();
+        if (door)
+        {
+            // Recessed doors can sit behind the collision hull of the frame.
+            centre.z() = std::clamp(eye.z(), bounds.zMin(), bounds.zMax());
+            return visible(centre);
+        }
+        const osg::Vec3f offset(0.f, 0.f, 0.3f * (bounds.zMax() - bounds.zMin()));
+        return visible(centre) || visible(centre - offset) || visible(centre + offset);
+    }
+
     // A tall door may have its origin well above the threshold, and the
     // side nearest the player may be against a wall. Spread probes around
     // the whole perimeter, leaving room within reach for a change in height.

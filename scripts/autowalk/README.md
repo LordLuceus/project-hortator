@@ -8,7 +8,9 @@ python scripts/test_autowalk.py scripts/autowalk/balmora-guild.json
 python scripts/test_autowalk.py --visible --repeat 2 scripts/autowalk/bank-exit.json
 ```
 
-The Balmora example uses Morrowind content. The bank and Ebon Tower dungeon routes require Tamriel Rebuilt.
+The Balmora and Buckmoth examples use Morrowind content. The bank, shack and Ebon Tower dungeon routes
+require Tamriel Rebuilt. The `shack-chest-*` routes check activation and immediate arrival through open
+shelving. The `buckmoth-chest-*` routes check a different bookcase from near and far.
 The [MW-19 collision comparison](mw19/README.md) includes the Arkngthand descent, two return starts and
 the bank return from Renee. Those routes need additional setup and are outside the example list below.
 The [extended collision suite](collision/README.md) compares all six setups in five ancestral tombs
@@ -57,6 +59,7 @@ The log's `rawEnd` can be a point on the mesh, far from that placement.
   Exactly one reference in the player's interior or the currently loaded exterior cells must match
   the authored position within `tolerance` (default 2 units). The optional `record` narrows the search by base record ID.
   Arrival must put the player within the scanner's activation range. The runner does not activate the target.
+  For `object`, set `expect` to `in-place` to require arrival on the starting frame, before any movement.
   For an authored door exit, set `"doorExit": true`. The character must settle on the ground within
   32 horizontal units, up to 256 units below or 16 units above the exit. A different start is an
   `invalid-exit` setup failure. Other routes keep the normal 64-unit limit in three dimensions.
@@ -82,7 +85,8 @@ The log's `rawEnd` can be a point on the mesh, far from that placement.
 - **activate** attempts scanner activation from the settled start without walking. It selects a reference
   like `object`. For NPCs the dialogue window must open within `timeout`. For other targets the scanner
   must dispatch activation, even if a lock prevents opening. Set `expect` to `blocked` to require a
-  solid obstruction within activation range. The `bank-activate-*.json` examples cover a jail door from
+  solid obstruction within activation range or `out-of-reach` to require a distance refusal.
+  The `bank-activate-*.json` examples cover a jail door from
   two floors and conversation across a counter.
 - **crossings** is an optional list of responses, for example `["confirm", "cancel"]`. The harness
   waits a second before each response. With no remaining response it stops at the prompt with

@@ -20,6 +20,36 @@ namespace
 {
     using namespace MWAccessibility;
 
+    TEST(ActivationSurface, FindsAnOpeningBelowTheCentreFromTheProposedPosition)
+    {
+        const osg::BoundingBox box(100, 10, 0, 140, 50, 40);
+        const osg::Vec3f eye(20, 30, 100);
+        const auto throughOpening = [&](const osg::Vec3f& from, const osg::Vec3f& end) {
+            EXPECT_EQ(from, eye);
+            const auto direction = end - from;
+            EXPECT_NEAR(direction.length(), 150.f, 0.001f);
+            const auto hit = from + direction * ((box.xMin() - from.x()) / direction.x());
+            return box.contains(hit) && hit.z() < 30.f;
+        };
+        EXPECT_TRUE(visibleActivationSurface(box, eye, 150.f, false, throughOpening));
+        EXPECT_FALSE(visibleActivationSurface(box, eye, 150.f, false, [](auto, auto) { return false; }));
+    }
+
+    TEST(ActivationSurface, CannotReachPastTheEndOfTheRay)
+    {
+        const osg::BoundingBox box(90, -10, 0, 130, 10, 20);
+        const auto hitsBack = [](const auto&, const auto& end) { return end.x() >= 120.f; };
+        EXPECT_FALSE(visibleActivationSurface(box, { 0, 0, 10 }, 100.f, false, hitsBack));
+        EXPECT_TRUE(visibleActivationSurface(box, { 0, 0, 10 }, 121.f, false, hitsBack));
+    }
+
+    TEST(ActivationSurface, KeepsTheEyeHeightRayForRecessedDoors)
+    {
+        const osg::BoundingBox box(100, -10, 0, 110, 10, 160);
+        EXPECT_TRUE(visibleActivationSurface(box, { 0, 0, 100 }, 120.f, true,
+            [](const auto&, const auto& end) { return end.x() > 100 && end.z() == 100; }));
+    }
+
     TEST(AutoWalkPreview, StopsAsSoonAsTheLandingCheckHasEnoughSamples)
     {
         std::array<MWPhysics::WalkSample, 180> path{};

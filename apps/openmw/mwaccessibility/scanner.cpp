@@ -3291,22 +3291,15 @@ namespace MWAccessibility
                         return ActivationReach::Clear;
                 }
             }
-        }
-        // A recessed door can sit behind the collision hull of its frame.
-        // Cast from the proposed eye position when planning, just as at
-        // activation. Only a first visible hit on the selected door counts.
-        if (target.getClass().isDoor())
-        {
-            osg::Vec3f aim = bounds.center();
-            aim.z() = std::clamp(from.z(), bounds.zMin(), bounds.zMax());
-            auto direction = aim - from;
-            if (direction.normalize() > 0.f)
-            {
+
+            // Use the proposed eye position even when planning. Only the
+            // first rendered surface counts, never empty space or a neighbour.
+            const auto hitsTarget = [&](const osg::Vec3f& eye, const osg::Vec3f& end) {
                 MWPhysics::RayCastingResult hit;
-                if (world->castRenderingRay(hit, from, from + direction * reach, true, false, false)
-                    && hit.mHitObject == target)
-                    return ActivationReach::Clear;
-            }
+                return world->castRenderingRay(hit, eye, end, true, false, false) && hit.mHitObject == target;
+            };
+            if (visibleActivationSurface(bounds, from, reach, target.getClass().isDoor(), hitsTarget))
+                return ActivationReach::Clear;
         }
         return ActivationReach::Blocked;
     }
@@ -3504,7 +3497,8 @@ namespace MWAccessibility
         }
         if (mAutoWalker.start(target))
         {
-            if (mAutoWalker.awaitingCrossing() || mAutoWalker.loadingRoute() || mAutoWalker.longDetour())
+            if (mAutoWalker.arrived() || mAutoWalker.awaitingCrossing() || mAutoWalker.loadingRoute()
+                || mAutoWalker.longDetour())
                 return;
             osg::Vec3f targetPos = target.getRefData().getPosition().asVec3();
             // Horizontal distance, matching the scanner/auto-walk convention.

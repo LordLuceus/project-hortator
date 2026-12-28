@@ -42,9 +42,8 @@ namespace MWAccessibility
         AutoWalker();
         ~AutoWalker();
 
-        /// Begin walking toward \p target. Returns false if a path could
-        /// not be built (in which case nothing changes and the caller
-        /// should announce the failure).
+        /// Begin walking toward \p target. Returns false on route failure.
+        /// An object already in reach can set arrived() immediately.
         bool start(const MWWorld::Ptr& target);
 
         /// Begin walking toward a coordinate. The caller specifies whether
