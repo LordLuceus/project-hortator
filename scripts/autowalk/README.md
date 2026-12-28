@@ -8,8 +8,9 @@ python scripts/test_autowalk.py scripts/autowalk/balmora-guild.json
 python scripts/test_autowalk.py --visible --repeat 2 scripts/autowalk/bank-exit.json
 ```
 
-The Balmora and Buckmoth examples use Morrowind content. The bank, shack and Ebon Tower dungeon routes
-require Tamriel Rebuilt. The `shack-chest-*` routes check activation and immediate arrival through open
+The Balmora and Buckmoth examples use Morrowind content. The bank, shack, Salvani Manor and Ebon Tower
+routes require Tamriel Rebuilt. The `salvani-manor.json` test must reach Bol Salvani and open dialogue
+from the manor entrance. The `shack-chest-*` routes check activation and immediate arrival through open
 shelving. The `buckmoth-chest-*` routes check a different bookcase from near and far.
 The [MW-19 collision comparison](mw19/README.md) includes the Arkngthand descent, two return starts and
 the bank return from Renee. Those routes need additional setup and are outside the example list below.

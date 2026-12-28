@@ -1,0 +1,9 @@
+{
+  "cell": "Gol Mok, Salvani Manor",
+  "start": [4026.4, 4147.91, 12742],
+  "kind": "talk",
+  "record": "TR_m4_Bol_Salvani",
+  "target": [3799.83, 3900.98, 12742],
+  "tolerance": 16,
+  "timeout": 15
+}

@@ -808,8 +808,8 @@ side.
   can't find a safe route to that level, it stops and tells you.
   If you can already reach an item or container, even through an open
   shelf, auto-walk announces arrival without moving. Press **Space** to
-  interact with it. Auto-walk also checks for a door or item within reach
-  as you take the last step.
+  interact with it. Auto-walk also checks whether you can talk to a person
+  or reach a door or item as you take the last step.
   If you still stop just short, it checks whether you can take one
   more step on solid ground to get within reach.
   On a slope you may be standing above or below the expected spot.

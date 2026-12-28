@@ -4520,6 +4520,7 @@ namespace MWAccessibility
         }
 
         const bool targetIsActor = mHasPtrTarget && !mTarget.isEmpty() && mTarget.getClass().isActor();
+        const bool fixedActorApproach = targetIsActor && mLandRoute && !mProgressive && !mTargetMoving;
 
         const bool exact = mWaypointKind == WaypointKind::Exact;
         const auto& approach = (mProgressive || !mPathFinder.isPathConstructed()) ? targetPos : mEffectiveTarget;
@@ -4538,13 +4539,13 @@ namespace MWAccessibility
             // can turn the character back out of reach on a slope.
             const auto& path = mPathFinder.getPath();
             const bool nearTarget = closeTo(targetPos) || closeTo(approach);
-            const bool fixedApproach = !nearTarget && mLandRoute && !mProgressive && !targetIsActor && !mTargetMoving;
+            const bool fixedApproach = !nearTarget && mLandRoute && !mProgressive && !mTargetMoving;
             const bool lastStep = fixedApproach && path.size() == 1 && closeTo(path.front())
                 && std::abs(path.front().z() - playerPos.z()) <= Constants::sStepSizeUp && world->isOnGround(player);
             // The mapped approach can be on a rock above a usable door.
             // Sliding along its foot can reset the standstill timer on
             // every frame. Try the same interaction before trying to climb.
-            const bool blocked = fixedApproach && !lastStep && !mCrossing && !mApproachingJump
+            const bool blocked = fixedApproach && !targetIsActor && !lastStep && !mCrossing && !mApproachingJump
                 && mStepChargePhase == StepCharge::None
                 && pinnedOnWalk(mTimeSinceMove, mTimeSinceProgress, mTimeInOscBubble) && world->isOnGround(player);
             arrived = (nearTarget || lastStep || blocked || mTimeSinceMove >= 0.75f * kStuckTimeout)
@@ -5582,8 +5583,10 @@ namespace MWAccessibility
         // segment before the player reaches the target or can interact with it.
         // The actual arrival check above still stops us as soon as we are close enough.
         constexpr float approachTolerance = 8.f;
-        const bool closeApproach = mConversationApproach || (mHasPtrTarget && mTarget.getClass().isDoor())
-            || (mLandRoute && exact && !mProgressive);
+        // A partial path can end within speaking range without a separate
+        // conversation approach. Keep walking to that point until reach succeeds.
+        const bool closeApproach = fixedActorApproach || mConversationApproach
+            || (mHasPtrTarget && mTarget.getClass().isDoor()) || (mLandRoute && exact && !mProgressive);
         const auto& nodes = mPathFinder.getPath();
         const bool climbing = nodes.size() > 1 && std::abs(nodes[1].z() - playerPos.z()) > 48.f;
         // Projected shortcuts can cut a ramp crest or skip a turn of a spiral.

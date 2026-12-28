@@ -4,6 +4,12 @@ A running log of screen-reader accessibility features added to this OpenMW fork.
 Newest changes are listed first. (OpenMW's own engine changelog lives in
 `CHANGELOG.md`.)
 
+## 2026-12-28 — Walking into speaking range
+
+- Auto-walk now takes the last step toward a person when the route ends
+  just inside speaking range. You can press **Space** to talk without
+  having to step forward manually.
+
 ## 2026-12-28 — Reaching objects on open shelves
 
 - **Space** can now reach a visible chest or item through a shelf opening.
