@@ -1,0 +1,10 @@
+{
+  "cell": "Necrom, Temple Courtyard",
+  "start": [361324.78125, -83177.421875, 1792.0],
+  "target": [355404.1875, -87094.234375, 1023.0938720703125],
+  "kind": "door",
+  "record": "T_De_SetNecrom_DoorEx_01",
+  "tolerance": 3,
+  "timeout": 240,
+  "doorExit": true
+}

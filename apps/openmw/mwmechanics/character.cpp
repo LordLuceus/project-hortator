@@ -2265,11 +2265,7 @@ namespace MWMechanics
                     mInJump = true;
                     jumpstate = JumpState_InAir;
 
-                    static const float fJumpMoveBase = gmst.find("fJumpMoveBase")->mValue.getFloat();
-                    static const float fJumpMoveMult = gmst.find("fJumpMoveMult")->mValue.getFloat();
-                    float factor = fJumpMoveBase
-                        + fJumpMoveMult * mPtr.getClass().getSkill(mPtr, ESM::Skill::Acrobatics) / 100.f;
-                    factor = std::min(1.f, factor);
+                    const float factor = getAirMovementFactor(mPtr);
                     vec.x() *= factor;
                     vec.y() *= factor;
                     vec.z() = 0.0f;
@@ -2311,7 +2307,10 @@ namespace MWMechanics
                             cls.getCreatureStats(mPtr).setHealth(health);
                             sndMgr->playSound3D(mPtr, ESM::RefId::stringRefId("Health Damage"), 1.0f, 1.0f);
                             if (isPlayer)
+                            {
+                                MWAccessibility::Scanner::instance().autoWalker().accountCrossingDamage(realHealthLost);
                                 MWBase::Environment::get().getWindowManager()->activateHitOverlay();
+                            }
                         }
 
                         const float acrobaticsSkill = cls.getSkill(mPtr, ESM::Skill::Acrobatics);

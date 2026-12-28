@@ -1,0 +1,9 @@
+{
+  "cell": "Overgrown Shipwreck, Upper Level",
+  "start": [2815.167724609375, 5304.37646484375, 328.6058349609375],
+  "target": [2909.958740234375, 6311.267578125, 167.22186279296875],
+  "kind": "object",
+  "record": "chest_small_02_gold_25",
+  "tolerance": 3,
+  "timeout": 90
+}

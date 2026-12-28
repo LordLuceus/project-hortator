@@ -1,0 +1,10 @@
+{
+  "cell": "Akamora, Mines",
+  "start": [257672.546875, -93334.8671875, 2932.7353515625],
+  "target": [254536.296875, -88161.96875, 4543.77783203125],
+  "kind": "door",
+  "record": "Ex_MH_Door_01",
+  "tolerance": 3,
+  "timeout": 240,
+  "doorExit": true
+}

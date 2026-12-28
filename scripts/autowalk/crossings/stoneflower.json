@@ -1,0 +1,9 @@
+{
+  "cell": "Teyn",
+  "start": [-40512.785, -122319.781, 204.543],
+  "target": [-35240.91015625, -118472.7109375, 1340.4749755859375],
+  "kind": "object",
+  "record": "flora_stoneflower_02",
+  "tolerance": 3,
+  "timeout": 120
+}

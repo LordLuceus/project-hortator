@@ -1,0 +1,10 @@
+{
+  "cell": "Barzamthuand",
+  "start": [-83829.34375, -222800.609375, 5485.79248046875],
+  "target": [-83379.5703125, -220161.484375, 3489.757568359375],
+  "kind": "door",
+  "record": "door_dwrv_load00",
+  "tolerance": 3,
+  "timeout": 150,
+  "doorExit": true
+}

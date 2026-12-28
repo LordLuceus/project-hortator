@@ -1,0 +1,11 @@
+{
+  "cell": "Hlormaren",
+  "start": [-43136.0, -3584.0, 3072.0],
+  "target": [-44448.0, -3765.0, 2368.0],
+  "kind": "door",
+  "record": "in_strong_vaultdoor00",
+  "tolerance": 3,
+  "timeout": 120,
+  "crossings": ["confirm", "confirm"],
+  "doorExit": true
+}

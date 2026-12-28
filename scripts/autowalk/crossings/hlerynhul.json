@@ -1,0 +1,11 @@
+{
+  "cell": "Nunalabbi",
+  "start": [7941.44189453125, -360450.03125, 1093.323486328125],
+  "target": [8016.9599609375, -353149.15625, 249.2787628173828],
+  "kind": "door",
+  "record": "ex_de_ship_trapdoor",
+  "tolerance": 3,
+  "timeout": 120,
+  "crossings": ["confirm"],
+  "doorExit": true
+}

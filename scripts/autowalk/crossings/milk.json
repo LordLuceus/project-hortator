@@ -1,0 +1,10 @@
+{
+  "cell": "Bal Isra",
+  "start": [-40421.140625, 67833.3359375, 1963.85498046875],
+  "target": [-40419.15234375, 61442.25, 3270.035888671875],
+  "kind": "door",
+  "record": "ex_cave_door_01",
+  "tolerance": 3,
+  "timeout": 240,
+  "doorExit": true
+}

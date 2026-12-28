@@ -1,0 +1,9 @@
+{
+  "cell": "Tureynulal, Bladder of Clovis",
+  "start": [1260.0, -260.0, 33.0],
+  "target": [187.59225463867188, -219.41526794433594, -351.9757385253906],
+  "kind": "object",
+  "record": "Gold_010",
+  "tolerance": 3,
+  "timeout": 90
+}

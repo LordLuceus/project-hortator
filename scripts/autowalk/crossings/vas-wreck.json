@@ -1,0 +1,10 @@
+{
+  "cell": "Vas",
+  "start": [7909.94677734375, 186497.4375, 674.4970092773438],
+  "target": [8900.1943359375, 188837.71875, 86.90599822998047],
+  "kind": "door",
+  "record": "Ex_DE_ship_cabindoor",
+  "tolerance": 3,
+  "timeout": 300,
+  "doorExit": true
+}

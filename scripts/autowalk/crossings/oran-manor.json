@@ -1,0 +1,10 @@
+{
+  "cell": "Tur Julan",
+  "start": [21794.26953125, -199288.015625, 2569.552978515625],
+  "target": [18936.7265625, -201235.453125, 483.0382385253906],
+  "kind": "door",
+  "record": "hlaal_loaddoor_01",
+  "tolerance": 3,
+  "timeout": 180,
+  "doorExit": true
+}

@@ -12,6 +12,7 @@
 #include <unordered_set>
 #include <vector>
 
+#include <osg/BoundingBox>
 #include <osg/Vec3f>
 
 #include <components/esm/refid.hpp>
@@ -140,6 +141,18 @@ namespace MWAccessibility
             Blocked,
             Clear
         };
+        /// Valid for one synchronous search. Snapshot bounds and reach once,
+        /// but check the line of sight from every proposed position.
+        struct ActivationQuery
+        {
+            MWWorld::Ptr mTarget;
+            MWWorld::Ptr mPlayer;
+            osg::BoundingBox mBounds;
+            float mReach = 0.f;
+
+            ActivationReach at(const osg::Vec3f& feet) const;
+        };
+        static ActivationQuery activationQuery(const MWWorld::Ptr& target);
         /// A proposed standing position lets autowalk evaluate a destination without moving the player.
         static ActivationReach activationReach(
             const MWWorld::Ptr& target, std::optional<osg::Vec3f> standingPosition = std::nullopt);
@@ -319,6 +332,9 @@ namespace MWAccessibility
         void onMarkNoteCancelled();
 
     private:
+        friend class AutoWalkTest; // Set the scanner selection in isolated input tests.
+        bool walkingToSelection();
+
         // Update the proximity audio cue to follow the current selection.
         // Call whenever the selected target changes (cycle, clear, reset).
         void updateProximityCue();

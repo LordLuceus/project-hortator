@@ -1,0 +1,10 @@
+{
+  "cell": "40,-30",
+  "start": [334818.875, -240159.140625, 1650.53369140625],
+  "target": [333021.28125, -240172.0, 389.4657287597656],
+  "kind": "door",
+  "record": "Ex_DE_ship_cabindoor",
+  "tolerance": 3,
+  "timeout": 110,
+  "doorExit": true
+}

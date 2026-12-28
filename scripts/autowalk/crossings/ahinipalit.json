@@ -1,0 +1,10 @@
+{
+  "cell": "Yansirramus",
+  "start": [108466.71875, 25856.017578125, 336.2983093261719],
+  "target": [103754.1328125, 21386.306640625, 892.6992797851562],
+  "kind": "door",
+  "record": "ex_cave_door_01",
+  "tolerance": 3,
+  "timeout": 240,
+  "doorExit": true
+}

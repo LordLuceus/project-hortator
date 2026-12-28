@@ -1,0 +1,10 @@
+{
+  "cell": "Kaladryon",
+  "start": [-11053.7900390625, -435858.75, 5863.0361328125],
+  "target": [-4265.68994140625, -437930.0, 8834.9658203125],
+  "kind": "door",
+  "record": "in_strong_vaultdoor00",
+  "tolerance": 3,
+  "timeout": 240,
+  "doorExit": true
+}

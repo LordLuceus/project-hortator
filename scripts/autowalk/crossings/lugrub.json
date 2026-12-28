@@ -1,0 +1,9 @@
+{
+  "cell": "Gnisis, Underground Stream",
+  "start": [1018.541015625, 4583.64697265625, 132.41850280762],
+  "target": [2553.472900390625, 5439.91650390625, -589.9475708007812],
+  "kind": "object",
+  "record": "lugrub's axe",
+  "tolerance": 3,
+  "timeout": 90
+}

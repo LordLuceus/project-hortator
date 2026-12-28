@@ -1,0 +1,10 @@
+{
+  "cell": "Ald Sotha",
+  "start": [48540.93359375, -59628.09765625, 1168.7716064453125],
+  "target": [53671.31640625, -56190.55078125, 1584.052001953125],
+  "kind": "door",
+  "record": "hlaal_loaddoor_01",
+  "tolerance": 3,
+  "timeout": 275,
+  "doorExit": true
+}

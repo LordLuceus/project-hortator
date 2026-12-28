@@ -1,0 +1,10 @@
+{
+  "cell": "Mzankh",
+  "start": [217313.859375, 44440.828125, 161.55899047851562],
+  "target": [224146.4375, 45230.6875, 2428.156494140625],
+  "kind": "door",
+  "record": "ex_velothi_loaddoor_01",
+  "tolerance": 3,
+  "timeout": 300,
+  "doorExit": true
+}

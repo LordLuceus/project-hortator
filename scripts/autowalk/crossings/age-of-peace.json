@@ -1,0 +1,10 @@
+{
+  "cell": "Hladri Winery",
+  "start": [11042.8779296875, -348099.125, 510.7664489746094],
+  "target": [8016.9599609375, -353149.15625, 249.2787628173828],
+  "kind": "door",
+  "record": "ex_de_ship_trapdoor",
+  "tolerance": 3,
+  "timeout": 240,
+  "doorExit": true
+}

@@ -1,0 +1,10 @@
+{
+  "cell": "Ald Verya",
+  "start": [157413.90625, -181208.15625, 255.8505096435547],
+  "target": [163542.34375, -178342.890625, 1280.0],
+  "kind": "door",
+  "record": "In_DB_door_oval",
+  "tolerance": 3,
+  "timeout": 240,
+  "doorExit": true
+}

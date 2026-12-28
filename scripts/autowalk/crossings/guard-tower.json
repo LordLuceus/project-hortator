@@ -1,0 +1,10 @@
+{
+  "cell": "Vandirelyon",
+  "start": [20961.719, -343149.0, 1363.532],
+  "target": [25323.23046875, -348577.53125, -664.9480590820312],
+  "kind": "object",
+  "record": "T_Mw_Flora_Seacup_01",
+  "tolerance": 3,
+  "timeout": 120,
+  "crossings": ["confirm", "confirm"]
+}

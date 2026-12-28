@@ -1,0 +1,11 @@
+{
+  "cell": "Vivec, St. Delyn",
+  "start": [29088.466796875, -95764.578125, 676.4992065429688],
+  "target": [34647.859375, -97032.6484375, -211.8000030517578],
+  "kind": "door",
+  "record": "ex_vivec_grate_01",
+  "tolerance": 3,
+  "timeout": 120,
+  "crossings": ["confirm"],
+  "doorExit": true
+}

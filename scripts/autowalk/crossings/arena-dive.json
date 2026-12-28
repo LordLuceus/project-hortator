@@ -1,0 +1,11 @@
+{
+  "cell": "Vivec, Redoran",
+  "start": [29951.4921875, -81280.796875, 1888.93896484375],
+  "target": [33119.2421875, -84726.3046875, -247.163818359375],
+  "kind": "door",
+  "record": "ex_vivec_grate_01",
+  "tolerance": 3,
+  "timeout": 180,
+  "crossings": ["confirm"],
+  "doorExit": true
+}

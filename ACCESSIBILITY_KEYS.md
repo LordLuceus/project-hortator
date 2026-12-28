@@ -99,6 +99,11 @@ a category rather than assuming it is missing.
 | --- | --- |
 | **Enter** | Face the target |
 | **Shift + Enter** | Auto-walk to the target. On a road or foyada route, join and follow the selected destination route (experimental) |
+| **Shift + Enter** again | Accept the crossing you just heard about. Each crossing needs a separate keypress |
+| **Home** during a crossing warning | Hear the approach and risks for this crossing. Press again to repeat. The game stays paused while you decide |
+| **Escape** during a crossing warning or a pause to load the map | Cancel auto-walk and stay where you are |
+| **Home** when a detour pauses after an attack | Hear your health, destination and remaining distance |
+| **Escape** or **Shift + Enter** at that pause | Escape stops the walk. Shift + Enter continues without another combat pause on this walk |
 | **Ctrl + Enter** | Toggle the audio beacon on the target |
 | **Ctrl + Shift + Enter** | Teleport to the target — a last resort, not fast travel. Warns you to explore properly first and asks you to confirm (you can turn the warning off once you've read it). Limited to about 58 metres, and unavailable during character creation. Followers in range come with you |
 | **Space** | Activate the target (open, take, talk). On a road or foyada route, join and follow it, just like Shift + Enter (experimental -- see Terrain: Roads and foyadas). With nothing selected, works as normal Activate |
@@ -114,8 +119,8 @@ you can talk across it. Press Space after arrival to start the conversation.
 
 Auto-walk can attempt a running jump through a narrow passage with a low
 obstacle, enough headroom and level ground beyond it. If auto-walk stops,
-listen for the reason. You may still be able to cross manually, unlock a door
-or try again from another position.
+listen for the reason. A narrow passage warning means auto-walk couldn't
+verify a clear way through.
 
 If you hear “Something is in the way” when pressing Space or using a lockpick
 or probe on a locked-on target, check the height the scanner reports. A nearby
@@ -517,7 +522,7 @@ Most keys do one job everywhere. These don't, so they're worth knowing:
 | **Up / Down** | Journal, while reading: turn a page spread. Books: move by paragraph. Elsewhere: move between options |
 | **Enter** | In the world: face the target. Accessible HUD: open the active-effects row. Your inventory: equip or use the item. Container or companion: move the item across. Barter: choose how many. Save/Load: load, or overwrite. Menus: activate the option, or start editing a text box |
 | **R** | Conversations, the journal while reading, a Yes/No message box, the class quiz: repeat what was just spoken. Menus, lists and books: nothing — arrow off the row and back instead. In the world: Morrowind's own ready / put away magic |
-| **Home** | In the world: repeat the target. Accessible HUD: re-read the current row. Menus and submenus: jump to the first option. On a slider: lowest value. While typing: start of the line |
+| **Home** | Hear the details of a crossing or a combat pause on a detour. Elsewhere in the world: repeat the target. Accessible HUD: re-read the current row. Menus and submenus: jump to the first option. On a slider: lowest value. While typing: start of the line |
 | **End** | Menus and submenus: jump to the last option. In the world: clear the selection. On a slider: highest value. While typing: end of the line |
 | **Escape** | While typing: stop editing. In a submenu: close the submenu. Journal lists: go back a level. Otherwise: close the window |
 

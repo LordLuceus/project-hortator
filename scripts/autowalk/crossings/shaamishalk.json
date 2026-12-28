@@ -1,0 +1,10 @@
+{
+  "cell": "Monastery of St. Felms",
+  "start": [-88879.6796875, -158638.140625, 4096.0],
+  "target": [-90388.6484375, -165442.140625, 314.9413757324219],
+  "kind": "door",
+  "record": "ex_velothicave_door_03",
+  "tolerance": 3,
+  "timeout": 120,
+  "doorExit": true
+}

@@ -14,13 +14,13 @@ import struct
 import time
 
 
-def records(path):
+def records(path, tags=(b'LAND', b'LTEX', b'CELL')):
     with path.open('rb') as stream:
         while header := stream.read(16):
             if len(header) != 16:
                 raise ValueError(f'Truncated record header: {path}')
             tag, size, _, flags = struct.unpack('<4sIII', header)
-            if tag not in (b'LAND', b'LTEX', b'CELL'):
+            if tag not in tags:
                 stream.seek(size, 1)
                 continue
             body = stream.read(size)

@@ -1,0 +1,10 @@
+{
+  "cell": "Vedas Plantation",
+  "start": [82016.0, -403584.0, 3568.0],
+  "target": [81389.609375, -407514.75, 5852.21142578125],
+  "kind": "door",
+  "record": "door_cavern_doors10",
+  "tolerance": 3,
+  "timeout": 240,
+  "doorExit": true
+}

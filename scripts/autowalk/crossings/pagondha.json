@@ -1,0 +1,10 @@
+{
+  "cell": "Hendor-Stardumz",
+  "start": [-154786.0, -189342.0, 8223.16015625],
+  "target": [-161120.6875, -187522.5, 13133.6796875],
+  "kind": "door",
+  "record": "ex_cave_door_01",
+  "tolerance": 3,
+  "timeout": 240,
+  "doorExit": true
+}

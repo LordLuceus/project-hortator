@@ -1,0 +1,10 @@
+{
+  "cell": "Teyn",
+  "start": [-40512.26953125, -122320.3984375, 282.4548645019531],
+  "target": [-39007.1484375, -127059.7421875, 2277.180419921875],
+  "kind": "door",
+  "record": "Ex_De_Shack_Door",
+  "tolerance": 3,
+  "timeout": 240,
+  "doorExit": true
+}

@@ -1,0 +1,10 @@
+{
+  "cell": "Tel Muthada",
+  "start": [224108.171875, -35603.16796875, 5963.25927734375],
+  "target": [223398.09375, -36213.8984375, 4566.5380859375],
+  "kind": "door",
+  "record": "ex_t_door_01",
+  "tolerance": 3,
+  "timeout": 180,
+  "doorExit": true
+}

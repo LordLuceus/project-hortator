@@ -1,0 +1,10 @@
+{
+  "cell": "Mount Sarrunabi",
+  "start": [154780.0, 146912.0, 2818.09912109375],
+  "target": [152567.0, 148963.890625, 2127.8310546875],
+  "kind": "door",
+  "record": "in_strong_vaultdoor00",
+  "tolerance": 3,
+  "timeout": 180,
+  "doorExit": true
+}

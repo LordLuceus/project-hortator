@@ -1,0 +1,8 @@
+{
+  "cell": "Bthuangthuv",
+  "start": [5027.92, -125906.648, 383.384],
+  "target": [11010.339, -129857.391, 1091.572],
+  "kind": "point",
+  "tolerance": 64,
+  "timeout": 120
+}

@@ -23,14 +23,21 @@ def read_route(path):
     required = {"cell", "start", "kind", "target"}
     if not isinstance(route, dict) or not required <= route.keys():
         raise ValueError(f"{path}: expected cell, start, kind and target")
-    extra = route.keys() - required - {"timeout", "record", "tolerance", "expect"}
+    extra = route.keys() - required - {"timeout", "record", "tolerance", "expect", "crossings", "doorExit"}
     if extra:
         raise ValueError(f"{path}: unknown fields {sorted(extra)}")
     if not isinstance(route["cell"], str) or not route["cell"].strip() or "\0" in route["cell"]:
-        raise ValueError(f"{path}: expected a named start cell")
+        raise ValueError(f"{path}: expected a start cell name or exterior grid coordinates")
     if route["kind"] not in ("door", "object", "point", "nearby", "map", "road", "activate", "talk", "toggle"):
         raise ValueError(f"{path}: kind must be door, object, point, nearby, map, road, activate, talk or toggle")
-    outcomes = ("pass", "blocked") if route["kind"] == "activate" else ("pass", "unreachable", "safe-stop")
+    if "doorExit" in route and (type(route["doorExit"]) is not bool or route["kind"] != "door"):
+        raise ValueError(f"{path}: doorExit must be a boolean on a door route")
+    choices = route.get("crossings", [])
+    actions = ("delay", "confirm", "cancel", "move", "repeat", "reselect", "advance", "hud", "map-hud", "map-cancel")
+    if not isinstance(choices, list) or any(c not in actions for c in choices):
+        raise ValueError(f"{path}: expected a list of crossing actions ({', '.join(actions)})")
+    outcomes = ("pass", "blocked") if route["kind"] == "activate" else (
+        "pass", "unreachable", "safe-stop", "confirmation-required", "cancelled")
     if route.get("expect", "pass") not in outcomes:
         raise ValueError(f"{path}: expect must be one of {', '.join(outcomes)}")
     if "record" in route and (route["kind"] in ("point", "nearby", "map", "road") or not isinstance(route["record"], str)
@@ -48,6 +55,28 @@ def read_route(path):
     return route
 
 
+def prompt_change(rows):
+    """What first changed while a crossing or combat decision was announced?"""
+    start = None
+    for row in rows:
+        if row.get("prompt") != "1":
+            start = None
+            continue
+        if any(float(row.get(key) or 0) for key in ("jump", "forward", "side", "turn")):
+            return "input"
+        if start is None:
+            start = row
+            continue
+        # The last physics update can move the character before the
+        # announcement. Only compare samples inside the same pause.
+        if sum((float(row[k]) - float(start[k])) ** 2 for k in ("x", "y", "z")) > 0.02 ** 2:
+            return "position"
+        for key in ("health", "fatigue", "breath"):
+            if row.get(key) != start.get(key):
+                return key
+    return ""
+
+
 def run_route(engine, profile, route, visible, *, config="", settings="", fps_limit=60):
     profile.mkdir()
     (profile / "route.json").write_text(json.dumps(route, indent=2), encoding="utf-8")
@@ -57,7 +86,7 @@ def run_route(engine, profile, route, visible, *, config="", settings="", fps_li
         encoding="utf-8",
     )
     command = [engine, "--config", profile, "--user-data", profile, "--no-sound", "--no-grab",
-               "--skip-menu", "--start", route["cell"]]
+               "--skip-menu", f'--start={route["cell"]}']
     startup = None
     if os.name == "nt" and not visible:
         startup = subprocess.STARTUPINFO()

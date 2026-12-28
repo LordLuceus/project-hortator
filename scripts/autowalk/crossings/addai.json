@@ -1,0 +1,10 @@
+{
+  "cell": "Barzamthuand",
+  "start": [-96147.5, -220099.09375, 3154.291748046875],
+  "target": [-92842.875, -215172.046875, 456.8431091308594],
+  "kind": "door",
+  "record": "ex_cave_door_01",
+  "tolerance": 3,
+  "timeout": 240,
+  "doorExit": true
+}

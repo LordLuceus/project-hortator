@@ -1,0 +1,10 @@
+{
+  "cell": "Vemynal",
+  "start": [1806.0980224609375, 80759.9140625, 4616.0],
+  "target": [3411.73388671875, 87635.3125, 9369.76953125],
+  "kind": "door",
+  "record": "door_dwrv_load00",
+  "tolerance": 3,
+  "timeout": 240,
+  "doorExit": true
+}

@@ -118,9 +118,9 @@ add_openmw_dir (mwstate
     )
 
 add_openmw_dir (mwaccessibility
-    scanner autowalker autowalktest walkreachability proximitycue spokenformat itembucket hud verticalshaft markremap hazard
-    tutorialhints roads roadroutes roadnetwork foyadas luastatsspeech luastatsreader statdamage videodescription
-    captureframing scenecapture
+    scanner autowalker autowalktest walkcrossing walkdive walkjourney walkmesh walkreachability proximitycue spokenformat itembucket hud
+    verticalshaft markremap hazard tutorialhints roads roadroutes roadnetwork foyadas luastatsspeech luastatsreader
+    statdamage videodescription captureframing scenecapture
     )
 
 add_openmw_dir (mwbase

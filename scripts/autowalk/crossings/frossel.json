@@ -1,0 +1,10 @@
+{
+  "cell": "Thirsk",
+  "start": [-149273.90625, 200890.265625, 1188.3701171875],
+  "target": [-146274.109375, 207469.765625, 423.6095275878906],
+  "kind": "door",
+  "record": "BM_KA_door_dark",
+  "tolerance": 3,
+  "timeout": 120,
+  "doorExit": true
+}

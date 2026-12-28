@@ -1,0 +1,9 @@
+{
+  "cell": "Narsis",
+  "start": [56429.902, -420837.219, 86.523],
+  "target": [59382.50390625, -424755.15625, -303.1919250488281],
+  "kind": "object",
+  "record": "kollop_02_pearl",
+  "tolerance": 3,
+  "timeout": 120
+}

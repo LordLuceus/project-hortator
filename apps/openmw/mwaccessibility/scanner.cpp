@@ -1539,6 +1539,7 @@ namespace MWAccessibility
             const bool crossedInOut = mLastCellExterior != -1 && (mLastCellExterior == 1) != nowExterior;
             mLastCellExterior = nowExterior ? 1 : 0;
             bool clearedAnyFilter = false;
+            const bool walking = nowExterior && !crossedInOut && mAutoWalker.isActive() && walkingToSelection();
 
             for (auto& s : mLists)
             {
@@ -1547,12 +1548,16 @@ namespace MWAccessibility
                 // it once the new cell grid is scanned. If nothing is selected,
                 // clear the remembered ref so a rebuild doesn't resurrect a
                 // stale selection.
+                // A long crossing can change cells before a spell expires.
+                // Keep the walk's identity for the next prompt, never a stale Ptr.
+                const bool keep = walking && &s == &mLists[static_cast<size_t>(mCategory)];
                 if (s.mIndex >= 0 && s.mIndex < static_cast<int>(s.mObjects.size()))
                     s.mSelectedRef = s.mObjects[s.mIndex].getCellRef().getRefNum();
-                else
+                else if (!keep)
                     s.mSelectedRef = ESM::RefNum{};
                 s.mObjects.clear();
-                s.mIndex = -1;
+                if (!keep || !isWaypointCategory())
+                    s.mIndex = -1;
                 s.mDirty = true;
 
                 // Marks are DURABLE, not scoped to the current room: they record
@@ -1717,6 +1722,42 @@ namespace MWAccessibility
         bool shift = (modState & KMOD_SHIFT) != 0;
         bool alt = (modState & KMOD_ALT) != 0;
 
+        if (mAutoWalker.loadingRoute() && scancode == SDL_SCANCODE_ESCAPE && !mHud.isActive())
+        {
+            stopFollowingRoad({});
+            MWGui::A11y::say("#{Interface:CrossingCancelled}", true);
+            return true;
+        }
+
+        if (mAutoWalker.awaitingDecision())
+        {
+            if (scancode == SDL_SCANCODE_ESCAPE)
+            {
+                stopFollowingRoad({});
+                MWGui::A11y::say("#{Interface:CrossingCancelled}", true);
+                return true;
+            }
+            if (scancode == SDL_SCANCODE_HOME && !ctrl && !shift && !alt)
+            {
+                mAutoWalker.repeatDecision();
+                return true;
+            }
+            if ((scancode == SDL_SCANCODE_RETURN || scancode == SDL_SCANCODE_KP_ENTER) && shift && !ctrl && !alt)
+            {
+                if (isRepeat)
+                    return true;
+                if (walkingToSelection())
+                    mAutoWalker.confirmDecision();
+                else
+                {
+                    stopFollowingRoad({});
+                    Log(Debug::Info) << "[a11y] autowalk crossing changed reason=CrossingTargetChanged selection=1";
+                    MWGui::A11y::say("#{Interface:CrossingTargetChanged}", true);
+                }
+                return true;
+            }
+        }
+
         // Quick-info keys (Alt modifier) work both in normal gameplay and while
         // the AHUD is open, so handle them up front before the auto-walk-cancel
         // and the main key switch. Alt+H/M/F read the player's health / magicka
@@ -1844,7 +1885,10 @@ namespace MWAccessibility
                 else if (ctrl)
                     toggleBeacon();
                 else if (shift)
-                    walkToTarget();
+                {
+                    if (!isRepeat)
+                        walkToTarget();
+                }
                 else
                     focusCamera();
                 return true;
@@ -3148,13 +3192,20 @@ namespace MWAccessibility
     Scanner::ActivationReach Scanner::activationReach(
         const MWWorld::Ptr& target, std::optional<osg::Vec3f> standingPosition)
     {
-        if (target.isEmpty() || !isGameplayActive())
+        const auto query = activationQuery(target);
+        if (query.mPlayer.isEmpty())
             return ActivationReach::TooFar;
+        return query.at(standingPosition.value_or(query.mPlayer.getRefData().getPosition().asVec3()));
+    }
 
-        MWBase::World* world = MWBase::Environment::get().getWorld();
-        MWWorld::Ptr player = world->getPlayerPtr();
+    Scanner::ActivationQuery Scanner::activationQuery(const MWWorld::Ptr& target)
+    {
+        if (target.isEmpty() || !isGameplayActive())
+            return {};
+        const auto world = MWBase::Environment::get().getWorld();
+        const auto player = world->getPlayerPtr();
         if (player.isEmpty())
-            return ActivationReach::TooFar;
+            return {};
 
         // Gate on the engine's activation distance, matching vanilla reach. The
         // audio beacon already guides the player into range, so this just
@@ -3184,9 +3235,17 @@ namespace MWAccessibility
                 reach += telekinesisMagnitude * std::ceil(Constants::UnitsPerFoot);
         }
 
-        const osg::Vec3f feet = standingPosition.value_or(player.getRefData().getPosition().asVec3());
-        const osg::BoundingBox bounds = activationBounds(target);
-        if ((nearestBoundsPointImpl(feet, bounds) - feet).length() > reach)
+        return { target, player, activationBounds(target), reach };
+    }
+
+    Scanner::ActivationReach Scanner::ActivationQuery::at(const osg::Vec3f& feet) const
+    {
+        const auto& bounds = mBounds;
+        const auto& player = mPlayer;
+        const auto& target = mTarget;
+        const float reach = mReach;
+        const auto world = MWBase::Environment::get().getWorld();
+        if (target.isEmpty() || (nearestBoundsPointImpl(feet, bounds) - feet).length2() > reach * reach)
             return ActivationReach::TooFar;
 
         // The scanner bypasses the camera ray. Check solid geometry from the
@@ -3372,6 +3431,21 @@ namespace MWAccessibility
         return ActivationResult::Dispatched;
     }
 
+    bool Scanner::walkingToSelection()
+    {
+        if (isWaypointCategory())
+        {
+            const auto* wp = currentWaypoint();
+            if (!wp || !wp->mReachable)
+                return false;
+            return mFollowingRoad ? wp->mRoadRoute == mActiveRoadRoute : mAutoWalker.targets(wp->mPosition, wp->mKind);
+        }
+        const auto& state = mLists[static_cast<size_t>(mCategory)];
+        if (state.mDirty && state.mIndex < 0 && state.mSelectedRef.isSet())
+            return mAutoWalker.targets(MWBase::Environment::get().getWorldModel()->getPtr(state.mSelectedRef));
+        return mAutoWalker.targets(currentTarget());
+    }
+
     void Scanner::walkToTarget()
     {
         // An ordinary walk replaces the road controller's ownership too, or
@@ -3410,6 +3484,8 @@ namespace MWAccessibility
             }
             if (mAutoWalker.start(wp->mPosition, wp->mName, wp->mKind))
             {
+                if (mAutoWalker.awaitingCrossing() || mAutoWalker.loadingRoute() || mAutoWalker.longDetour())
+                    return;
                 // Horizontal distance, matching the scanner/auto-walk convention.
                 osg::Vec3f d = wp->mPosition - playerPos;
                 float dist = std::sqrt(d.x() * d.x() + d.y() * d.y());
@@ -3428,6 +3504,8 @@ namespace MWAccessibility
         }
         if (mAutoWalker.start(target))
         {
+            if (mAutoWalker.awaitingCrossing() || mAutoWalker.loadingRoute() || mAutoWalker.longDetour())
+                return;
             osg::Vec3f targetPos = target.getRefData().getPosition().asVec3();
             // Horizontal distance, matching the scanner/auto-walk convention.
             osg::Vec3f d = targetPos - playerPos;

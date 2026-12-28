@@ -1,0 +1,10 @@
+{
+  "cell": "Gol Mok",
+  "start": [37433.87890625, -134757.3125, 75.29759979248047],
+  "target": [31345.298828125, -132537.671875, 188.4493865966797],
+  "kind": "door",
+  "record": "Ex_De_Shack_Door",
+  "tolerance": 3,
+  "timeout": 120,
+  "doorExit": true
+}

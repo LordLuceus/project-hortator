@@ -3,17 +3,22 @@
 
 #include <deque>
 #include <limits>
+#include <memory>
 #include <optional>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 #include <osg/Vec3f>
+
+#include <components/detournavigator/version.hpp>
 
 #include "../mwmechanics/pathfinding.hpp"
 #include "../mwworld/ptr.hpp"
 #include "verticalshaft.hpp"
 #include "walkreachability.hpp"
 #include "walktarget.hpp"
+#include "walktrace.hpp"
 
 namespace MWWorld
 {
@@ -22,6 +27,11 @@ namespace MWWorld
 
 namespace MWAccessibility
 {
+    inline constexpr std::string_view sRoutePauseTag = "a11y_walk_route";
+
+    struct Crossing;
+    struct CrossingPlan;
+
     /// Drives the player toward a chosen world object via the engine's
     /// detour navmesh pathfinder. Construction is cheap; activation
     /// happens via start(). Cancellation is automatic on user input
@@ -47,6 +57,22 @@ namespace MWAccessibility
         void cancel();
 
         bool isActive() const { return mActive; }
+        bool loadingRoute() const { return mLoadingRoute; }
+        bool longDetour() const { return mLongDetour; }
+        bool awaitingDecision() const { return awaitingCrossing() || mHurtAt.has_value(); }
+        bool decisionAnnounced() const;
+        void confirmDecision();
+        void repeatDecision();
+        bool awaitingCrossing() const;
+        void confirmCrossing();
+        void repeatCrossing();
+        /// Report actual player health loss from a landing or scripted terrain.
+        void accountCrossingDamage(float amount, const MWWorld::ConstPtr& terrain = {});
+        bool targets(const MWWorld::Ptr& target) const { return mHasPtrTarget && mTarget == target; }
+        bool targets(const osg::Vec3f& point, WaypointKind kind) const
+        {
+            return !mHasPtrTarget && mWaypointKind == kind && mTargetPos == point;
+        }
 
         /// Per-frame: re-aims the player toward the next waypoint and
         /// drives forward movement. Calls cancel() automatically when
@@ -71,8 +97,16 @@ namespace MWAccessibility
         bool stoppedForSafety() const
         {
             return !mActive
-                && (mBlockage.mType == WalkBlockage::Type::Obstacle || mBlockage.mType == WalkBlockage::Type::Shore
-                    || mBlockage.mType == WalkBlockage::Type::Hazard);
+                && (mBlockage.mType == WalkBlockage::Type::NoProgress || mBlockage.mType == WalkBlockage::Type::Obstacle
+                    || mBlockage.mType == WalkBlockage::Type::RepeatedStall
+                    || mBlockage.mType == WalkBlockage::Type::StepJump || mBlockage.mType == WalkBlockage::Type::Shore
+                    || mBlockage.mType == WalkBlockage::Type::Hazard || mBlockage.mType == WalkBlockage::Type::Changed
+                    || mBlockage.mType == WalkBlockage::Type::ApproachHit || mStoppedOnCrossing
+                    || (!mUnreachable
+                        && (mBlockage.mType == WalkBlockage::Type::Breath
+                            || mBlockage.mType == WalkBlockage::Type::Fatigue
+                            || mBlockage.mType == WalkBlockage::Type::LethalDrop
+                            || mBlockage.mType == WalkBlockage::Type::UnsafeTerrain)));
         }
         std::string routeFailure(const std::string& name) const;
 
@@ -93,7 +127,18 @@ namespace MWAccessibility
             Blocked, // a door is ahead we must NOT open (locked / trapped / teleport) -- stop the walk
         };
 
-        bool rebuildPath(bool initial = false);
+        bool rebuildPath(bool initial = false, const CrossingPlan* offered = nullptr);
+        bool buildRoute(bool initial, const CrossingPlan* offered);
+        WalkTrace mTrace;
+        void updateMovement(float dt);
+        void beginTrace();
+        void sampleTrace(const MWWorld::Ptr& player, float dt, bool force = false);
+        void reportTrace(const char* event);
+        friend class AutoWalkTest;
+        std::unique_ptr<Crossing> mCrossing;
+        void offerCrossing(CrossingPlan plan);
+        std::unique_ptr<Crossing> dismissCrossing();
+        void followCrossing(const MWWorld::Ptr& player, const osg::Vec3f& pos, float dt);
         // Is the navmesh usable for routing from the player's CURRENT position?
         //
         // The navmesh is built ASYNCHRONOUSLY on worker threads. On entering a
@@ -115,6 +160,7 @@ namespace MWAccessibility
         void resetProgress();
         // A new leg of the same walk must retain health history and safe ground.
         void resetLeg();
+        void arrive();
         bool checkHazard(const MWWorld::Ptr& player, const osg::Vec3f& pos, float dt);
         // Scan the freshly-built path for hazards (deep water crossings and
         // steep drops) and, if any are found, speak a single up-front warning so
@@ -224,6 +270,7 @@ namespace MWAccessibility
         // Lets a chaining caller distinguish "leg finished" from "stopped".
         bool mArrivedCleanly = false;
         bool mUnreachable = false;
+        bool mStoppedOnCrossing = false;
         WalkBlockage mBlockage;
         bool mApproachingJump = false;
         bool mJumpStarted = false;
@@ -263,17 +310,32 @@ namespace MWAccessibility
         // worse than a brief pause followed by a correct route.
         bool mAwaitingNavMesh = false;
         float mNavMeshWaitTime = 0.0f;
+        void pauseForRoute(bool pause);
+        void describeDetour(const MWWorld::Ptr& player);
+        void endDetourPause();
+        bool mLongDetour = false;
+        bool mContinuedAfterHit = false;
+        std::optional<osg::Vec3f> mHurtAt;
+        bool mAttackAnnounced = false;
+        bool mLoadingRoute = false;
         float mPartialWait = 0.f;
         unsigned mPartialRetries = 0;
+        WalkTileWait mDetourWait;
+        bool mRecheckedMesh = false;
+        DetourNavigator::Version mRouteVersion;
 
         // Preserve the sequence of turns on multi-level routes, validated
         // pathgrid links and local detours until movement stops or the target moves.
         bool mStablePath = false;
         bool mLandRoute = false;
+        bool seekSwimRoute(const MWWorld::Ptr& player, const osg::Vec3f& pos);
         bool recoverShore(const MWWorld::Ptr& player, const osg::Vec3f& pos, float dt);
         bool mLeavingWater = false;
         int mShoreAttempts = 0;
+        bool mStartedSwimming = false;
+        ShoreTileWait mShoreWait;
         std::optional<osg::Vec3f> mShore;
+        std::optional<osg::Vec3f> mWaterRecheck;
         float mBestShoreDistance = 0.f;
         float mSwimTime = 0.f;
         float mSwimStall = 0.f;
@@ -325,14 +387,10 @@ namespace MWAccessibility
         //    recovery-attempt counter on genuine progress and acts as a
         //    long-timeout backstop that gives up if we're moving but never
         //    advancing along the route (e.g. truly circling) -- a case the
-        //    physical check alone would miss. We measure progress ALONG THE PATH
-        //    rather than straight-line distance to the goal because a correct
-        //    route through multi-level geometry legitimately winds AWAY from the
-        //    goal (up a spiralling stair, around a gallery, doubling back), so
-        //    straight-line goal-distance can grow for many seconds while we are
-        //    in fact making perfect progress -- which used to trip a false
-        //    give-up on stairs. mBestDistToGoal is retained only for diagnostics
-        //    and closest-approach callouts.
+        //    physical check alone would miss. Consuming a detour counts even
+        //    while heading away from the destination. A replacement walk can
+        //    have a different length. Getting nearer to the goal also counts
+        //    when the route grows as more of the map loads.
         osg::Vec3f mLastPos;
         float mTimeSinceMove = 0.0f;
         float mBestDistToGoal = std::numeric_limits<float>::max();
@@ -388,17 +446,19 @@ namespace MWAccessibility
 
         // A recovery budget belongs to one obstacle. Small back-and-forth
         // movements and path length changes must not grant fresh attempts.
-        bool mRecoveryJump = false;
+        bool walkAroundStall(const MWWorld::Ptr& player, const osg::Vec3f& pos, const MWWorld::Ptr& actor = {});
         bool beginRecovery(const MWWorld::Ptr& player, const osg::Vec3f& pos, bool oscillating);
         osg::Vec3f mRecoveryOrigin;
         osg::Vec3f mLastHeading;
         int mReversals = 0;
         float mRecoveryTimer = 0.0f;
         int mRecoveryAttempts = 0;
+        std::deque<osg::Vec3f> mRecentStalls;
         float mRecoveryDir = 0.f; // Last sidestep at this obstacle, or zero before the first try.
         bool tryBypass(const MWWorld::Ptr& player, const osg::Vec3f& position);
         std::deque<osg::Vec3f> mBypass;
         float mBypassTime = 0.f;
+        bool mBypassReplacesTurn = false;
 
         // A short, elevated tread can be reached with a standing hop.
         // Taller flights may need room to back up and charge the first lip.
@@ -483,10 +543,9 @@ namespace MWAccessibility
         MWWorld::Ptr mLastOpenedDoor;
         float mLastOpenedDoorTimer = 0.0f;
 
-        // True once we've switched from navmesh following to the final
-        // straight-line approach at the target (after the navmesh path ran out
-        // short). Guards against re-entering final approach repeatedly and
-        // against the periodic re-path clobbering the straight line.
+        // One final approach per leg, either a checked straight line or
+        // a fresh route when the player reached a different height. Keep
+        // periodic route updates from replacing the final approach.
         bool mFinalApproach = false;
 
         // PROGRESSIVE (cross-cell) mode. When the requested target lies beyond

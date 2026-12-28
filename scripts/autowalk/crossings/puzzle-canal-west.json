@@ -1,0 +1,10 @@
+{
+  "cell": "Vivec, St. Olms",
+  "start": [34272.0, -105096.0, 576.3896484375],
+  "target": [31479.123046875, -104414.5703125, -262.29339599609375],
+  "kind": "door",
+  "record": "ex_vivec_grate_01",
+  "tolerance": 3,
+  "timeout": 130,
+  "doorExit": true
+}

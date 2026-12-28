@@ -1,0 +1,10 @@
+{
+  "cell": "10,-12",
+  "start": [85788.0, -94808.0, 340.0],
+  "target": [90980.7734375, -92949.15625, 164.8798370361328],
+  "kind": "door",
+  "record": "door_cavern_doors10",
+  "tolerance": 3,
+  "timeout": 240,
+  "doorExit": true
+}

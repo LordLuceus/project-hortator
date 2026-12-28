@@ -1,0 +1,10 @@
+{
+  "cell": "Zaintiraris",
+  "start": [105280.578, -75132.406, 1032.149],
+  "target": [103005.8125, -68032.7734375, -153.38937377929688],
+  "kind": "object",
+  "record": "flora_saltrice_02",
+  "tolerance": 3,
+  "timeout": 120,
+  "crossings": ["confirm"]
+}

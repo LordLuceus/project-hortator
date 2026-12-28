@@ -123,8 +123,14 @@ DEFEATED = {
 }
 
 
+def fixture_manifest(keep_actors):
+    # Load order comparisons must distinguish untouched actors from
+    # profiles where creatures have been cleared from the route.
+    return "collision-keep-actors.omwscripts" if keep_actors else "collision.omwscripts"
+
+
 def fixture(root, name, heading, *, walk=False, open_doors=None, monitor=False, view=None,
-            follower=None, speed=100, fatigue=200, obstruct=False, clear_fish=False):
+            follower=None, speed=100, fatigue=200, obstruct=False, clear_fish=False, keep_actors=False):
     data = root / "fixtures" / name
     scripts = data / "scripts" / "collision"
     scripts.mkdir(exist_ok=True, parents=True)
@@ -132,7 +138,9 @@ def fixture(root, name, heading, *, walk=False, open_doors=None, monitor=False, 
     actors = "NPC,CREATURE" if name.startswith("addamasartus-") else "CREATURE"
     if name in HALL:
         actors = "NPC"
-    files = [("GLOBAL", "setup.lua"), ("PLAYER", "controls.lua"), (actors, "cleared.lua")]
+    files = [("GLOBAL", "setup.lua"), ("PLAYER", "controls.lua")]
+    if not keep_actors:
+        files.append((actors, "cleared.lua"))
     if monitor:
         files.append(("PLAYER", "safety.lua"))
     if open_doors or name in DOOR_CASES["panel"]:
@@ -168,12 +176,12 @@ def fixture(root, name, heading, *, walk=False, open_doors=None, monitor=False, 
             source = f"local doorSetup = '{open_doors or 'panel'}'\n" + source
         (scripts / file).write_text(source, encoding="utf-8")
         manifest.append(f"{kind}: scripts/collision/{file}\n")
-    (data / "collision.omwscripts").write_text("".join(manifest), encoding="utf-8")
+    (data / fixture_manifest(keep_actors)).write_text("".join(manifest), encoding="utf-8")
     return data
 
 
-def options(data, variant, mod):
-    config = f'data="{data.as_posix()}"\ncontent=collision.omwscripts\n'
+def options(data, variant, mod, *, keep_actors=False):
+    config = f'data="{data.as_posix()}"\ncontent={fixture_manifest(keep_actors)}\n'
     # The land route to the Retreat also crosses shallows with leveled fish.
     # Match the swim control's world seed. Combat stays enabled here by default.
     if data.name in SWIM_CASES or data.name == "vivec-retreat" or data.name.startswith(
@@ -260,6 +268,65 @@ def check_start(log, route, heading):
     return ""
 
 
+def swim_after_stop(rows, log):
+    """The monitor keeps running briefly after the final safety stop."""
+    if len(rows) < 3 or rows[-3].get("active") != "1":
+        return False
+    # The last active sample and the stop itself must both be in water.
+    # A character who stops on land and slips in afterwards still needs
+    # review. Never exclude the first entry from a walking approach.
+    if rows[-3]["swimming"] != "1" or rows[-2]["swimming"] != "1":
+        return False
+    for row in rows[-2:]:
+        if row.get("active") != "0" or any(float(row.get(k, 1)) for k in ("forward", "side", "jump")):
+            return False
+    stop = log.rfind("autowalk test refusal ")
+    return stop >= 0 and log.find("Collision swimming", stop) >= 0
+
+
+def unconfirmed_swim(rows, log):
+    """Check water entries from a grounded start, including very brief swims."""
+    if not rows or rows[0].get("ground") != "1" or rows[0]["swimming"] != "0":
+        return False
+
+    def covers_water(line):
+        # A legacy confirmation with no measurements is inconclusive.
+        # Only a measured dry crossing rules out permission for water.
+        for field in ("swim", "dive"):
+            value = re.search(rf"\b{field}=([0-9.e+-]+)\b", line)
+            if not value or float(value[1]) != 0:
+                return True
+        return False
+
+    # A stopped swimmer can bob across the depth threshold after input
+    # ends. Keep these transitions in the report separately. All entries
+    # up to the actual stop still need permission.
+    if swim_after_stop(rows, log):
+        log = log[:log.rfind("autowalk test refusal ")]
+
+    # Keep events in order. A later offer cannot explain an earlier swim.
+    observed = pending = permitted = any_permission = False
+    events = r"Collision swimming|autowalk crossing (confirmed|entered|completed|stopped|changed|offered|cancelled)\b(.*)"
+    for event in re.finditer(events, log):
+        if event[1] is None:
+            observed = True
+            if not permitted:
+                return True
+        elif event[1] == "confirmed":
+            # A water plan can start with a long dry approach. Only a
+            # swimmer resuming an existing crossing skips the entry event.
+            pending = covers_water(event[2])
+            permitted = pending and bool(re.search(r"\bresume=1\b", event[2]))
+            pending = pending and not permitted
+        elif event[1] == "entered":
+            permitted, pending = pending, False
+        else:
+            pending = permitted = False
+        any_permission |= permitted
+    # Trace samples alone cannot place a swim relative to a confirmation.
+    return not observed and not any_permission and any(row["swimming"] == "1" for row in rows)
+
+
 def trace_summary(profile):
     """Measure progress, jump landings and swim reserves independently of the walker."""
     path = profile / "trace.csv"
@@ -328,6 +395,32 @@ def trace_summary(profile):
                 ended_swimming=rows[-1]["swimming"] == "1", submerged=any(r["submerged"] == "1" for r in rows),
                 min_fatigue=min(float(r["fatigue"]) for r in rows), min_breath=min(float(r["breath"]) for r in rows),
                 min_health=min(float(r["health"]) for r in rows))
+
+
+def check_refusal(name, log, reason):
+    # Check what the player heard against the final search, including
+    # whether the search ran out of nodes or exhausted its alternatives.
+    searches = re.findall(r"autowalk decision result=refused reason=(\w+) (.+)", log)
+    if not searches or searches[-1][0] != reason:
+        return "missing or inconsistent explanation for the refused journey"
+    facts = dict(re.findall(r"(\w+)=([^ ]+)", searches[-1][1]))
+    if (not facts.get("expanded", "").isdigit() or int(facts["expanded"]) == 0
+            or facts.get("limited") not in ("0", "1")):
+        return "missing search evidence for the refused journey"
+    if name == "vivec-swim":
+        if facts["limited"] != "1" or facts.get("exits") != "0":
+            return "expected an incomplete search for an exit from the water"
+        expected = "AutoWalkExitSearchLimit"
+    elif facts["limited"] == "0":
+        expected = "AutoWalkNoConnection"
+    elif name == "pelagiad-exact-level":
+        # The target uses the starting height, over a different floor.
+        expected = "AutoWalkSearchLimit"
+    else:
+        expected = "AutoWalkAscentSearchLimit"
+    if reason != expected:
+        return f"expected {expected} for the refused journey, got {reason}"
+    return ""
 
 
 def check_progress(name, trace, elapsed):
@@ -476,7 +569,7 @@ def check_swim(name, log, trace, wet, elapsed):
         return elapsed is None or elapsed > 5 or trace["ended_swimming"]
     if name == "vivec-swim":
         return (elapsed is None or elapsed > 15 or not trace["ended_swimming"]
-                or "autowalk no safe shore" not in log)
+                or "autowalk no safe shore" not in log or trace["max_displacement"] > 1 or bool(trace["jumps"]))
     return ("autowalk reached shore" not in log or trace["ended_swimming"]
             or trace["shore_fatigue"] is None or trace["shore_fatigue"] <= 0
             or (name in ("sadrith-shore", "vivec-retreat-swim") and not trace["started_submerged"]))
@@ -590,6 +683,11 @@ def main():
             for variant in args.configs:
                 profile = root / f"{len(results) + 1:03}-{variant}-{name}"
                 config, settings = options(fixtures[name], variant, mod)
+                if name == "vivec-swim":
+                    # With a complete map this trip can reach the Plaza.
+                    # Exercise an unfinished exit search here. The crossing
+                    # suite also checks the full swim and cancellation.
+                    settings += "[Navigator]\nmax nav mesh query nodes = 16\n"
                 status, elapsed, code = run_route(
                     engine, profile, route, args.visible, config=addons + config,
                     settings=settings, fps_limit=args.fps_limit
@@ -633,11 +731,14 @@ def main():
                 recoveries = recovery_actions(log)
                 refusal = re.search(r"autowalk test refusal .*?#\{Interface:(\w+)\}", log)
                 reason = refusal[1] if refusal else ""
-                if name in DISCONNECTED and reason != "AutoWalkUnsafe":
-                    progress_error = progress_error or "missing explanation for the disconnected level"
+                if name in DISCONNECTED or name == "vivec-swim":
+                    progress_error = progress_error or check_refusal(name, log, reason)
                 if expected == "safe-stop":
-                    message = "AutoWalkHazard" if name in HAZARDS else (
-                        "AutoWalkShore" if name == "vivec-swim" else "AutoWalkObstacle")
+                    message = "AutoWalkObstacle"
+                    if name in HAZARDS:
+                        message = "AutoWalkHazard"
+                    elif name == "vivec-charge-edge":
+                        message = "AutoWalkStepJump"
                     if reason != message:
                         progress_error = progress_error or "missing recovery explanation"
                 if args.obstruct and any(not jump["landing"] for jump in trace.get("jumps", ())):

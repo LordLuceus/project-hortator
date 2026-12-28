@@ -1,0 +1,10 @@
+{
+  "cell": "Old Dren Plantation",
+  "start": [67879.773, -426146.875, 2199.313],
+  "target": [64493.53515625, -419922.03125, -215.91246032714844],
+  "kind": "object",
+  "record": "T_Mw_Flora_Seacup_03",
+  "tolerance": 3,
+  "timeout": 120,
+  "crossings": ["confirm"]
+}

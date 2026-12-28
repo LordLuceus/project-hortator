@@ -1,0 +1,10 @@
+{
+  "cell": "Verulas Pass",
+  "start": [302581.28125, -33096.58984375, 2624.127685546875],
+  "target": [298486.40625, -29271.69921875, 1767.861572265625],
+  "kind": "door",
+  "record": "T_De_SetTelv_DoorSmallIn_02",
+  "tolerance": 3,
+  "timeout": 240,
+  "doorExit": true
+}

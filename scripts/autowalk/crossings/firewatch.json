@@ -1,0 +1,10 @@
+{
+  "cell": "18,15",
+  "start": [150326.359375, 129198.375, 504.0],
+  "target": [144284.75, 125408.1328125, 407.6852722167969],
+  "kind": "door",
+  "record": "ex_common_door_01",
+  "tolerance": 3,
+  "timeout": 120,
+  "doorExit": true
+}

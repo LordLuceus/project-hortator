@@ -1,0 +1,10 @@
+{
+  "cell": "Caldera",
+  "start": [-242.28500366210938, 22960.75390625, 657.3709716796875],
+  "target": [-721.27001953125, 28947.84375, 1471.767578125],
+  "kind": "door",
+  "record": "door_cavern_doors10",
+  "tolerance": 3,
+  "timeout": 120,
+  "doorExit": true
+}

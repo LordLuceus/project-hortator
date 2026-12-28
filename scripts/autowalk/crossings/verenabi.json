@@ -1,0 +1,10 @@
+{
+  "cell": "Ald Balaal",
+  "start": [-78988.859375, -234283.28125, 400.96759033203125],
+  "target": [-81032.671875, -234635.734375, 4321.87744140625],
+  "kind": "door",
+  "record": "ex_cave_door_01",
+  "tolerance": 3,
+  "timeout": 240,
+  "doorExit": true
+}

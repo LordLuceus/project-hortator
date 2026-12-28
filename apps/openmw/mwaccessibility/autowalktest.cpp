@@ -1,5 +1,7 @@
 #include "autowalktest.hpp"
 
+#include <SDL.h>
+
 #include <cmath>
 #include <cstdlib>
 #include <iomanip>
@@ -21,10 +23,12 @@
 #include "../mwmechanics/npcstats.hpp"
 #include "../mwworld/cellstore.hpp"
 #include "../mwworld/class.hpp"
+#include "../mwworld/datetimemanager.hpp"
 #include "../mwworld/worldmodel.hpp"
 
 #include "roadroutes.hpp"
 #include "scanner.hpp"
+#include "walkcrossing.hpp"
 
 namespace MWAccessibility
 {
@@ -57,8 +61,11 @@ namespace MWAccessibility
         mStart = route["start"].as<osg::Vec3f>();
         mTarget = route["target"].as<osg::Vec3f>();
         mKind = route["kind"].as<std::string>();
+        mDoorExit = route["doorExit"].as<bool>(false);
         mRecord = route["record"].as<std::string>("");
         mTimeout = route["timeout"].as<float>(60.f);
+        if (route["crossings"])
+            mCrossings = route["crossings"].as<std::vector<std::string>>();
         const bool coordinate = waypointKind(mKind).has_value();
         mTolerance = route["tolerance"].as<float>(coordinate ? 64.f : 2.f);
         if (route["cell"].as<std::string>() != cell || !std::isfinite(mStart.length2())
@@ -66,7 +73,7 @@ namespace MWAccessibility
             || !(mTolerance > 0 && mTolerance <= 8192)
             || (!coordinate && mKind != "door" && mKind != "object" && mKind != "activate" && mKind != "talk"
                 && mKind != "toggle")
-            || (coordinate && !mRecord.empty()))
+            || (coordinate && !mRecord.empty()) || (mDoorExit && mKind != "door"))
             throw std::runtime_error("Invalid autowalk route");
 
         mTrace.open(directory / "trace.csv");
@@ -74,7 +81,7 @@ namespace MWAccessibility
         if (!mTrace || !mResult)
             throw std::runtime_error("Cannot write autowalk test output");
         mTrace << "seconds,x,y,z,active,arrived,ground,swimming,submerged,health,fatigue,breath,jump,forward,side,yaw,"
-                  "run,running,turn\n"
+                  "run,running,turn,prompt,loading\n"
                << std::fixed << std::setprecision(3);
     }
 
@@ -96,16 +103,35 @@ namespace MWAccessibility
                 return finish("no-dialogue");
             return;
         }
-        if (mStage == Stage::Finished || !Scanner::isGameplayActive())
+        if (mStage == Stage::Finished)
             return;
-
         auto& env = MWBase::Environment::get();
+        // Lethal damage can end gameplay between two trace samples. Keep
+        // the death screen from hiding the outcome until process timeout.
+        if (env.getStateManager()->getState() == MWBase::StateManager::State_Ended)
+            return finish(mStage == Stage::Walking || mStage == Stage::CheckingStop ? "death" : "invalid-start");
+        if (!Scanner::isGameplayActive())
+        {
+            // A scripted greeting can open a menu mid-journey. Record
+            // the interruption without dismissing it or activating a choice.
+            const auto gui = env.getWindowManager();
+            if ((mStage == Stage::Walking || mStage == Stage::CheckingStop) && gui->isGuiMode()
+                && (mGuiTime += dt) >= 1.f)
+            {
+                Log(Debug::Info) << std::dec
+                                 << "[a11y] autowalk test interrupted mode=" << static_cast<int>(gui->getMode());
+                return finish(gui->containsMode(MWGui::GM_Dialogue) ? "dialogue-opened" : "menu-opened");
+            }
+            return;
+        }
+        mGuiTime = 0.f;
         MWBase::World* world = env.getWorld();
         const MWWorld::Ptr player = world->getPlayerPtr();
         if (player.isEmpty() || !player.isInCell())
             return;
 
-        AutoWalker& walker = Scanner::instance().autoWalker();
+        auto& scanner = Scanner::instance();
+        AutoWalker& walker = scanner.autoWalker();
         mElapsed += dt;
         if (mStage == Stage::Loading)
         {
@@ -149,8 +175,16 @@ namespace MWAccessibility
                    << (controls ? controls->mSideMovement : 0.f) << ',' << player.getRefData().getPosition().rot[2]
                    << ',' << (controls && controls->mRun) << ','
                    << stats.getStance(MWMechanics::CreatureStats::Stance_Run) << ','
-                   << (controls ? controls->mYawChange : 0.f) << std::endl;
+                   << (controls ? controls->mYawChange : 0.f) << ',' << walker.decisionAnnounced() << ','
+                   << walker.loadingRoute() << std::endl;
         };
+        if (player.getClass().getCreatureStats(player).isDead())
+        {
+            if (mStage == Stage::Settling)
+                return finish("invalid-start");
+            sample();
+            return finish("death");
+        }
         if (mStage == Stage::CheckingStop)
         {
             // Let physics settle after a safety stop so a test can verify
@@ -167,7 +201,20 @@ namespace MWAccessibility
             if (mElapsed < 3.f)
                 return;
             mElapsed = 0;
-            if ((pos - mStart).length() > 64.f)
+            // Authored teleport destinations often suspend the actor above
+            // the floor. Accept only a short vertical settle at this exit.
+            const auto displacement = mStart - pos;
+            if (mDoorExit
+                && (!world->isOnGround(player) || std::hypot(displacement.x(), displacement.y()) > 32.f
+                    || displacement.z() < -16.f || displacement.z() > 256.f))
+            {
+                Log(Debug::Info) << "[a11y] autowalk test invalid exit drift=" << displacement.x() << ","
+                                 << displacement.y() << "," << displacement.z()
+                                 << " ground=" << world->isOnGround(player)
+                                 << " swimming=" << world->isSwimming(player);
+                return finish("invalid-exit");
+            }
+            if (!mDoorExit && displacement.length() > 64.f)
                 return finish("start-drift");
             mStart = pos; // Record displacement from the settled position.
 
@@ -186,6 +233,15 @@ namespace MWAccessibility
                     if (!player.getCell()->isExterior() || roadTileCentre(roadTileAt(centre)) != centre)
                         return finish("invalid-road-centre");
                     mTarget.z() = world->getTerrainHeightAt(mTarget, ESM::Cell::sDefaultWorldspaceId);
+                }
+                if (!mCrossings.empty())
+                {
+                    scanner.mCategory = Category::Waypoints;
+                    auto& list = scanner.mLists[static_cast<size_t>(scanner.mCategory)];
+                    list.mWaypoints = { { "Test waypoint", mTarget } };
+                    list.mWaypoints.front().mKind = *kind;
+                    list.mIndex = 0;
+                    list.mDirty = false;
                 }
                 if (!walker.start(mTarget, "Test waypoint", *kind))
                 {
@@ -254,6 +310,14 @@ namespace MWAccessibility
                     return;
                 }
                 mRef = target.getCellRef().getRefNum();
+                if (!mCrossings.empty())
+                {
+                    scanner.mCategory = Category::All;
+                    auto& list = scanner.mLists[static_cast<size_t>(scanner.mCategory)];
+                    list.mObjects = { target };
+                    list.mIndex = 0;
+                    list.mDirty = false;
+                }
                 if (!walker.start(target))
                 {
                     sample();
@@ -281,6 +345,146 @@ namespace MWAccessibility
         }
         if (mElapsed >= mTimeout)
             return finish("timeout");
+        auto* time = world->getTimeManager();
+        if (walker.loadingRoute())
+        {
+            // The tag takes effect on the next engine frame.
+            if (!time->getPausedTags().contains(sRoutePauseTag) || (mMapPausePending && !time->isPaused()))
+                return finish("missing-route-pause");
+            mMapPausePending = true;
+            if (!time->isPaused())
+                return;
+            if (mChoice < mCrossings.size() && mCrossings[mChoice] == "map-cancel")
+            {
+                if (!scanner.handleKey(SDL_SCANCODE_ESCAPE, 0) || walker.isActive()
+                    || time->getPausedTags().contains(sRoutePauseTag))
+                    return finish("cancel-failed");
+                sample();
+                return finish("cancelled");
+            }
+            if (mChoice < mCrossings.size() && mCrossings[mChoice] == "map-hud")
+            {
+                if (!mHudOpen)
+                {
+                    if (!scanner.handleKey(SDL_SCANCODE_H, 0))
+                        return finish("hud-open-failed");
+                    mHudOpen = true;
+                }
+                else if ((mHudTime += dt) >= 2.f)
+                {
+                    if (!scanner.handleKey(SDL_SCANCODE_DOWN, 0) || !scanner.handleKey(SDL_SCANCODE_H, 0)
+                        || !time->getPausedTags().contains(sRoutePauseTag))
+                        return finish("hud-close-failed");
+                    Log(Debug::Info) << "[a11y] autowalk test closed HUD during map pause";
+                    ++mChoice;
+                    mHudOpen = false;
+                    mHudTime = 0.f;
+                }
+            }
+            return;
+        }
+        mMapPausePending = false;
+        if (!walker.awaitingDecision() && time->getPausedTags().contains(sRoutePauseTag))
+            return finish("stale-route-pause");
+        // Open the real accessible HUD long enough to exceed the crossing
+        // stall timeout. Both the walk and the pause must survive navigation.
+        if (mChoice < mCrossings.size() && mCrossings[mChoice] == "hud" && walker.isActive()
+            && !walker.awaitingDecision() && world->isSwimming(player))
+        {
+            mHudTime += dt;
+            if (!mHudOpen && mHudTime >= 3.f)
+            {
+                if (!scanner.handleKey(SDL_SCANCODE_H, 0))
+                    return finish("hud-open-failed");
+                mHudOpen = true;
+            }
+            else if (mHudOpen)
+            {
+                if (!world->getTimeManager()->isPaused())
+                    return finish("hud-pause-failed");
+                if (mHudTime >= 6.f)
+                {
+                    if (!scanner.handleKey(SDL_SCANCODE_DOWN, 0) || !scanner.handleKey(SDL_SCANCODE_H, 0))
+                        return finish("hud-close-failed");
+                    Log(Debug::Info) << "[a11y] autowalk test closed HUD during swim";
+                    ++mChoice;
+                    mHudOpen = false;
+                    mHudTime = 0.f;
+                }
+            }
+        }
+        if (walker.awaitingDecision())
+        {
+            // Allow the last physics step to settle. Measure the full
+            // pause from the frame when the player first hears the offer.
+            if (!walker.decisionAnnounced())
+                return;
+            const auto pauseTag = walker.awaitingCrossing() ? sCrossingPauseTag : sRoutePauseTag;
+            const bool advancing = mChoice > 0 && mCrossings[mChoice - 1] == "advance";
+            if (!advancing && (!time->isPaused() || !time->getPausedTags().contains(pauseTag)))
+                return finish("missing-crossing-pause");
+            if ((mPromptTime += dt) < 1.f)
+                return;
+            mPromptTime = 0.f;
+            if (mChoice >= mCrossings.size())
+                return finish("confirmation-required");
+            const auto& choice = mCrossings[mChoice++];
+            if (choice == "confirm" || choice == "delay")
+            {
+                if (!scanner.handleKey(SDL_SCANCODE_RETURN, KMOD_SHIFT))
+                    return finish("confirm-failed");
+                if (choice == "delay")
+                {
+                    if (!walker.mCrossing || !walker.mCrossing->mConfirmed || walker.mCrossing->mCommitted)
+                        return finish("delay-failed");
+                    // Simulate a hold on the dry approach with the spell clock running.
+                    walker.mCrossing->mTestDelay = 10.f;
+                }
+            }
+            else if (choice == "advance")
+            {
+                // Fault injection for stale-plan tests. Allow timed Lua
+                // fixtures to change the world before the next response.
+                time->unpause(pauseTag);
+            }
+            else if (choice == "repeat")
+            {
+                if (!scanner.handleKey(SDL_SCANCODE_RETURN, KMOD_SHIFT, true) || !walker.awaitingDecision()
+                    || !scanner.handleKey(SDL_SCANCODE_HOME, 0) || !walker.awaitingDecision())
+                    return finish("repeat-failed");
+            }
+            else if (choice == "reselect")
+            {
+                // Changing cells invalidates the list but preserves the
+                // selected reference until the next scan. Clear both when
+                // simulating a change of target on a long trip.
+                auto& list = scanner.mLists[static_cast<size_t>(scanner.mCategory)];
+                list.mIndex = -1;
+                list.mSelectedRef = {};
+                if (!scanner.handleKey(SDL_SCANCODE_RETURN, KMOD_SHIFT) || walker.isActive())
+                    return finish("selection-failed");
+                return finish("cancelled");
+            }
+            else if (choice == "move")
+            {
+                world->moveObject(player, pos + osg::Vec3f(0, -20.f, 0), true);
+                scanner.handleKey(SDL_SCANCODE_RETURN, KMOD_SHIFT);
+                return finish(walker.isActive() ? "move-failed" : "cancelled");
+            }
+            else if (choice == "cancel")
+            {
+                if (!scanner.handleKey(SDL_SCANCODE_ESCAPE, 0) || walker.isActive()
+                    || time->getPausedTags().contains(pauseTag))
+                    return finish("cancel-failed");
+                sample();
+                return finish("cancelled");
+            }
+            else
+                return finish("invalid-choice");
+            if (!walker.awaitingDecision() && time->getPausedTags().contains(pauseTag))
+                return finish("stale-crossing-pause");
+            return;
+        }
         if (walker.isActive())
             return;
         if (!walker.arrived())

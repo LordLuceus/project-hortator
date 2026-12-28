@@ -1,0 +1,10 @@
+{
+  "cell": "-12,-27",
+  "start": [-90973.445, -216632.859, 2452.952],
+  "target": [-92842.875, -215172.046875, 456.8431091308594],
+  "kind": "door",
+  "record": "ex_cave_door_01",
+  "tolerance": 3,
+  "timeout": 300,
+  "doorExit": false
+}

@@ -1,0 +1,10 @@
+{
+  "cell": "Ebon Tower",
+  "start": [46486.188, -142265.062, -120.886],
+  "kind": "object",
+  "record": "kollop_03_pearl",
+  "target": [46327.07, -142402.453, -528.658],
+  "tolerance": 3,
+  "timeout": 45,
+  "crossings": []
+}

@@ -1,6 +1,7 @@
 #include "walkreachability.hpp"
 
 #include "scanner.hpp"
+#include "walktarget.hpp"
 
 #include <osg/Math>
 
@@ -13,6 +14,7 @@
 #include <unordered_set>
 #include <vector>
 
+#include <components/debug/debuglog.hpp>
 #include <components/detournavigator/navigatorutils.hpp>
 #include <components/esm3/loaddoor.hpp>
 #include <components/misc/constants.hpp>
@@ -26,17 +28,221 @@
 
 namespace MWAccessibility
 {
-    std::optional<osg::Vec3f> WalkSurface::step(const osg::Vec3f& from, const osg::Vec3f& to, bool clearance) const
+    const char* walkFailureKey(WalkBlockage::Type type)
     {
+        switch (type)
+        {
+            case WalkBlockage::Type::SearchLimit:
+                return "AutoWalkSearchLimit";
+            case WalkBlockage::Type::BlockedLanding:
+                return "AutoWalkBlockedLanding";
+            case WalkBlockage::Type::BlockedLandingSearchLimit:
+                return "AutoWalkBlockedLandingSearchLimit";
+            case WalkBlockage::Type::DiveSearchLimit:
+                return "AutoWalkDiveSearchLimit";
+            case WalkBlockage::Type::SwimSearchLimit:
+                return "AutoWalkSwimSearchLimit";
+            case WalkBlockage::Type::EntrySearchLimit:
+                return "AutoWalkEntrySearchLimit";
+            case WalkBlockage::Type::ExitSearchLimit:
+                return "AutoWalkExitSearchLimit";
+            case WalkBlockage::Type::AscentSearchLimit:
+                return "AutoWalkAscentSearchLimit";
+            case WalkBlockage::Type::DescentSearchLimit:
+                return "AutoWalkDescentSearchLimit";
+            case WalkBlockage::Type::NoConnection:
+                return "AutoWalkNoConnection";
+            case WalkBlockage::Type::NoClearance:
+                return "AutoWalkNoClearance";
+            case WalkBlockage::Type::NoSupport:
+                return "AutoWalkNoSupport";
+            case WalkBlockage::Type::TooSteep:
+                return "AutoWalkTooSteep";
+            case WalkBlockage::Type::NoNavigation:
+                return "AutoWalkNoNavigation";
+            case WalkBlockage::Type::NoFooting:
+                return "AutoWalkNoFooting";
+            case WalkBlockage::Type::TooFar:
+                return "AutoWalkTooFar";
+            case WalkBlockage::Type::ApproachHit:
+                return "AutoWalkApproachHit";
+            case WalkBlockage::Type::Fatigue:
+                return "AutoWalkFatigue";
+            case WalkBlockage::Type::Breath:
+                return "AutoWalkBreath";
+            case WalkBlockage::Type::Flight:
+                return "AutoWalkFlight";
+            case WalkBlockage::Type::DeepWater:
+                return "AutoWalkDeepWater";
+            case WalkBlockage::Type::UnsafeTerrain:
+                return "AutoWalkUnsafeTerrain";
+            case WalkBlockage::Type::Changed:
+                return "CrossingChanged";
+            case WalkBlockage::Type::ApproachChanged:
+                return "CrossingApproachChanged";
+            case WalkBlockage::Type::TerrainChanged:
+                return "CrossingTerrainChanged";
+            case WalkBlockage::Type::RiskChanged:
+                return "CrossingRiskChanged";
+            case WalkBlockage::Type::TakeoffChanged:
+                return "CrossingTakeoffChanged";
+            case WalkBlockage::Type::LandingChanged:
+                return "CrossingLandingChanged";
+            case WalkBlockage::Type::ChannelChanged:
+                return "CrossingChannelChanged";
+            case WalkBlockage::Type::EffectChanged:
+                return "CrossingEffectChanged";
+            case WalkBlockage::Type::PositionChanged:
+                return "CrossingPositionChanged";
+            case WalkBlockage::Type::TargetChanged:
+                return "CrossingTargetChanged";
+            case WalkBlockage::Type::ActorAhead:
+                return "CrossingActorAhead";
+            case WalkBlockage::Type::MissedLedge:
+                return "AutoWalkMissedLedge";
+            case WalkBlockage::Type::ApproachStalled:
+                return "AutoWalkApproachStalled";
+            case WalkBlockage::Type::WaterStalled:
+                return "AutoWalkWaterStalled";
+            case WalkBlockage::Type::DiveStalled:
+                return "AutoWalkDiveStalled";
+            case WalkBlockage::Type::Stalled:
+                return "AutoWalkStalled";
+            case WalkBlockage::Type::Unsafe:
+                return "AutoWalkUnsafe";
+            case WalkBlockage::Type::RepeatedStall:
+                return "AutoWalkRepeatedStall";
+            case WalkBlockage::Type::NoProgress:
+                return "AutoWalkNoProgress";
+            case WalkBlockage::Type::StepJump:
+                return "AutoWalkStepJump";
+            case WalkBlockage::Type::Obstacle:
+                return "AutoWalkObstacle";
+            case WalkBlockage::Type::Hazard:
+                return "AutoWalkHazard";
+            case WalkBlockage::Type::LethalDrop:
+                return "CrossingLethalDrop";
+            case WalkBlockage::Type::CannotDive:
+                return "CrossingCannotDive";
+            case WalkBlockage::Type::Shore:
+                return "AutoWalkShore";
+            case WalkBlockage::Type::Locked:
+                return "AutoWalkLocked";
+            case WalkBlockage::Type::Trapped:
+                return "AutoWalkTrapped";
+            case WalkBlockage::Type::Narrow:
+                return "AutoWalkNarrow";
+            default:
+                return "AutoWalkNoRoute";
+        }
+    }
+
+    bool WalkTileWait::tryLocalConnection(float gap, float radius)
+    {
+        // The last few treads can already be present while tiles on
+        // the other side of a hill are still building. Spend the local
+        // budget once, never on every update of the larger region.
+        if (mTriedLocal || radius <= 0.f || gap < 0.f || gap > 20 * radius)
+            return false;
+        mTriedLocal = true;
+        return true;
+    }
+
+    bool WalkTileWait::advance(unsigned missing, unsigned retries, bool wide, bool distant)
+    {
+        // The global queue can keep changing while a local detour
+        // never loads. Allow a single unchanged sample between updates.
+        // Include the ordinary startup retries in the absolute limit.
+        // The last tile linking a distant ramp can arrive after the
+        // ordinary timeout. Extend it only while that same wider area
+        // is making fresh progress on every check. Never reset the cap.
+        const bool progressing = wide && distant && mWide && missing < mMissing;
+        if (missing == 0 || retries >= (progressing ? 24u : 16u))
+            return false;
+        // The first sample of a larger area establishes a new baseline.
+        // Keep the original deadline and require further local progress.
+        if (mMissing == 0 || (wide && !mWide) || missing < mMissing)
+        {
+            mWide |= wide;
+            mMissing = missing;
+            mUnchanged = 0;
+        }
+        else
+            ++mUnchanged;
+        return mUnchanged < 2;
+    }
+
+    ShoreTileWait::Action ShoreTileWait::advance(unsigned missing, float elapsed, bool pending, bool safe)
+    {
+        // Only a new surface request can wait for an exit. Recheck at
+        // most once and only after tiles near this trip have loaded.
+        if (!mMissing || !safe)
+            return Action::Stop;
+        if (!waiting())
+            mStart = elapsed;
+        // Allow extra time only after local progress. Leave time within
+        // the surfacing limit for the final search.
+        const bool improved = missing < mMissing;
+        mUntil = std::min(14.f, mStart + (improved ? 8.f : 3.f));
+        if (pending && missing && elapsed < mUntil)
+        {
+            mNextCheck = std::min(mUntil, elapsed + 0.5f);
+            return Action::Wait;
+        }
+        mMissing = 0;
+        return improved ? Action::Retry : Action::Stop;
+    }
+
+    bool isIncompleteRoute(WalkBlockage::Type type)
+    {
+        using Type = WalkBlockage::Type;
+        return type == Type::SearchLimit || type == Type::DiveSearchLimit || type == Type::SwimSearchLimit
+            || type == Type::BlockedLandingSearchLimit || type == Type::EntrySearchLimit
+            || type == Type::ExitSearchLimit || type == Type::AscentSearchLimit || type == Type::DescentSearchLimit
+            || type == Type::NoConnection || type == Type::NoClearance || type == Type::NoSupport
+            || type == Type::TooSteep;
+    }
+
+    void WalkBlockage::noteMapProgress(unsigned before, unsigned remaining, bool pending)
+    {
+        // A busy navigator elsewhere or an empty tile isn't evidence that
+        // this area is loading. Keep the actual reason for the refusal.
+        mMapLoading = pending && remaining > 0 && remaining < before && isIncompleteRoute(mType);
+        if (mMapLoading)
+            Log(Debug::Info) << std::dec << "[a11y] autowalk incomplete map reason=" << walkFailureKey(mType)
+                             << " missing=" << before << " remaining=" << remaining;
+    }
+
+    std::optional<osg::Vec3f> WalkSurface::step(
+        const osg::Vec3f& from, const osg::Vec3f& to, bool clearance, StepFailure* failure) const
+    {
+        const auto fail = [&](StepFailure reason) {
+            if (failure)
+                *failure = reason;
+            return std::nullopt;
+        };
         constexpr int ground = MWPhysics::CollisionType_World | MWPhysics::CollisionType_HeightMap;
         // Follow the floor from the previous sample. Starting a ray high above the
         // interpolated line could silently switch to a roof or another storey.
         const osg::Vec3f top(to.x(), to.y(), from.z() + Constants::sStepSizeUp);
         const osg::Vec3f bottom(to.x(), to.y(), from.z() - MWPhysics::sStepSizeDown);
-        const auto floor = mPhysics.castRay(top, bottom, ground);
-        if (!floor.mHit || floor.mHitNormal.z() < std::cos(osg::DegreesToRadians(Constants::sMaxSlope))
-            || mDeepWater(floor.mHitPos))
-            return std::nullopt;
+        auto floor = mPhysics.castRay(top, bottom, ground);
+        if (mWaterFloor)
+        {
+            const auto level = mWaterFloor(to);
+            if (level && *level >= bottom.z() && *level <= top.z() && (!floor.mHit || floor.mHitPos.z() < *level))
+            {
+                floor.mHit = true;
+                floor.mHitPos.set(to.x(), to.y(), *level);
+                floor.mHitNormal.set(0, 0, 1);
+            }
+        }
+        if (!floor.mHit)
+            return fail(StepFailure::NoSupport);
+        if (floor.mHitNormal.z() < std::cos(osg::DegreesToRadians(Constants::sMaxSlope)))
+            return fail(StepFailure::TooSteep);
+        if (mDeepWater(floor.mHitPos))
+            return fail(StepFailure::Water);
         if (clearance)
         {
             const float radius = std::max(mHalf.x(), mHalf.y());
@@ -44,7 +250,7 @@ namespace MWAccessibility
             const int mask = ground | MWPhysics::CollisionType_Door;
             if (mPhysics.castSphere(from + up, floor.mHitPos + up, radius, mask).mHit
                 || mPhysics.castRay(floor.mHitPos + up, floor.mHitPos + up * 2, mask).mHit)
-                return std::nullopt;
+                return fail(StepFailure::Clearance);
 
             // An arch can clear the chest and the centre of the head but
             // catch one top corner of the player's collision box.
@@ -52,11 +258,25 @@ namespace MWAccessibility
             osg::Vec3f side(delta.y(), -delta.x(), 0);
             if (side.normalize() > 0.f)
             {
+                // A line of walkable samples can run through the tips of
+                // two terrain triangles. When the slope across the body
+                // spans more than a step, check for footing beside that
+                // line. The player can slide off between the samples if
+                // both sides are too steep to stand on.
+                const auto steep = [&](float offset) {
+                    StepFailure reason;
+                    const auto& feet = floor.mHitPos;
+                    return !step(feet, feet + side * offset, false, &reason) && reason == StepFailure::TooSteep;
+                };
+                if (2 * radius * std::abs(floor.mHitNormal * side) > Constants::sStepSizeUp * floor.mHitNormal.z()
+                    && steep(-radius) && steep(radius))
+                    return fail(StepFailure::TooSteep);
+
                 for (float offset : { -radius, radius })
                 {
                     const auto corner = up * 2 + side * offset;
                     if (mPhysics.castRay(from + corner, floor.mHitPos + corner, mask).mHit)
-                        return std::nullopt;
+                        return fail(StepFailure::Clearance);
                 }
             }
         }
@@ -90,7 +310,12 @@ namespace MWAccessibility
         for (int i = 1; i <= count; ++i)
         {
             auto next = from + delta * (static_cast<float>(i) / count);
-            auto floor = step(pos, next, false);
+            StepFailure failure;
+            auto floor = step(pos, next, false, &failure);
+            // A tread beside the centre can carry the body over a crack.
+            // Swimming depends on depth at the character's actual position.
+            if (!floor && failure == StepFailure::Water)
+                return std::nullopt;
             if (!floor)
             {
                 for (const auto& offset :
@@ -148,23 +373,90 @@ namespace MWAccessibility
         return pos;
     }
 
-    bool WalkSurface::connects(const osg::Vec3f& from, const osg::Vec3f& to, bool clearance) const
+    int WalkSurface::segmentSteps(const osg::Vec3f& delta)
+    {
+        return std::max(1, static_cast<int>(std::ceil(std::hypot(delta.x(), delta.y()) / 20.f)));
+    }
+
+    std::optional<WalkSurface::StepFailure> WalkSurface::blockedStep(
+        const osg::Vec3f& from, const osg::Vec3f& to, bool clearance) const
     {
         const auto delta = to - from;
-        const int count = std::max(1, static_cast<int>(std::ceil(std::hypot(delta.x(), delta.y()) / 20.f)));
+        const int count = segmentSteps(delta);
         osg::Vec3f pos = from;
         for (int i = 1; i <= count; ++i)
         {
-            const auto floor = step(pos, from + delta * (static_cast<float>(i) / count), clearance);
+            StepFailure failure;
+            const auto floor = step(pos, from + delta * (static_cast<float>(i) / count), clearance, &failure);
             if (!floor)
-                return false;
+                return failure;
             pos = *floor;
         }
-        return std::abs(pos.z() - to.z()) <= Constants::sStepSizeUp;
+        if (std::abs(pos.z() - to.z()) > Constants::sStepSizeUp)
+            return StepFailure::NoSupport;
+        return std::nullopt;
     }
 
-    std::deque<osg::Vec3f> WalkSurface::detour(
-        const osg::Vec3f& start, const osg::Vec3f& end, const std::function<bool(const osg::Vec3f&)>& reached) const
+    WalkSurface::StepMatch WalkSurface::matchStep(const osg::Vec3f& pos, const osg::Vec3f& point, float tolerance) const
+    {
+        const auto delta = pos - point;
+        if (std::hypot(delta.x(), delta.y()) > tolerance)
+            return StepMatch::TooFar;
+        if (std::abs(delta.z()) <= Constants::sStepSizeUp)
+            return StepMatch::OnStep;
+        // A foot can mount a riser while the floor at the centre of the
+        // body is still the lower tread. Check that very tread within the
+        // physical step down. Never use the extra height to reach upwards.
+        if (delta.z() < 0.f || delta.z() > MWPhysics::sStepSizeDown)
+            return StepMatch::DifferentHeight;
+        const auto floor = step(pos, pos, false);
+        return floor && std::abs(floor->z() - point.z()) <= tolerance ? StepMatch::OnStep : StepMatch::DifferentHeight;
+    }
+
+    bool WalkSurface::passedDetourCorner(const osg::Vec3f& pos, const osg::Vec3f& corner, const osg::Vec3f& next) const
+    {
+        // A physics step can carry the body over a short turn on a slope.
+        // Require the outgoing leg to be underfoot and still walkable from
+        // the actual position. A nearby point behind a wall does not count.
+        const float radius = std::min(mHalf.x(), mHalf.y());
+        if (!passedWalkWaypoint(pos, corner, next, radius))
+        {
+            // The uphill edge of the body can reach a higher tread before
+            // the centre passes over it. Compare the floor just below us
+            // with the turn, but check the walk from our actual height.
+            if (pos.z() <= corner.z() || std::hypot(pos.x() - corner.x(), pos.y() - corner.y()) > radius)
+                return false;
+            const auto floor = step(pos, pos, false);
+            if (!floor || !passedWalkWaypoint(*floor, corner, next, radius))
+                return false;
+        }
+        return connects(pos, next);
+    }
+
+    bool WalkSurface::canLandFrom(const osg::Vec3f& lip, const osg::Vec3f& landing) const
+    {
+        constexpr int mask
+            = MWPhysics::CollisionType_World | MWPhysics::CollisionType_HeightMap | MWPhysics::CollisionType_Door;
+        const float radius = std::max(mHalf.x(), mHalf.y());
+        const osg::Vec3f above(landing.x(), landing.y(), lip.z() + mHalf.z());
+        if (mPhysics.castSphere(above, landing + osg::Vec3f(0, 0, mHalf.z()), radius, mask).mHit)
+            return false;
+        for (const float x : { -mHalf.x(), mHalf.x() })
+            for (const float y : { -mHalf.y(), mHalf.y() })
+            {
+                const auto foot = landing + osg::Vec3f(x, y, 0.f);
+                if (!step(landing, foot, false)
+                    || mPhysics
+                           .castRay(
+                               above + osg::Vec3f(x, y, 0.f), foot + osg::Vec3f(0, 0, Constants::sStepSizeUp), mask)
+                           .mHit)
+                    return false;
+            }
+        return true;
+    }
+
+    std::deque<osg::Vec3f> WalkSurface::detour(const osg::Vec3f& start, const osg::Vec3f& end,
+        const std::function<bool(const osg::Vec3f&)>& reached, int* remainingNodes, float stride) const
     {
         // A bounded local search joins disconnected mesh edges and goes around
         // swung panels. Include height in the key so a ramp can cross itself.
@@ -180,13 +472,16 @@ namespace MWAccessibility
         std::priority_queue<Entry, std::vector<Entry>, std::greater<>> open;
         open.emplace(0.f, 0);
         std::map<std::tuple<int, int, int>, float> best;
-        const float spacing = std::min(22.f, std::max(mHalf.x(), mHalf.y()));
+        const float spacing = std::min(stride, std::max(mHalf.x(), mHalf.y()));
         const auto keyFor = [](const Node& n) {
             return std::make_tuple(n.mX, n.mY, static_cast<int>(std::lround(n.mPoint.z() / Constants::sStepSizeUp)));
         };
         best.emplace(keyFor(nodes.front()), 0.f);
-        for (int budget = 2400; !open.empty() && budget > 0; --budget)
+        int localLimit = sDetourBudget;
+        int& budget = remainingNodes ? *remainingNodes : localLimit;
+        while (!open.empty() && budget > 0)
         {
+            --budget;
             int index = open.top().second;
             open.pop();
             const auto current = nodes[index];
@@ -218,10 +513,24 @@ namespace MWAccessibility
                     const float cost = current.mCost + (*next - current.mPoint).length();
                     const Node node{ *next, x, y, cost, index };
                     const auto key = keyFor(node);
-                    const auto [it, added] = best.emplace(key, cost);
-                    if (!added && it->second <= cost + 1.f)
+                    if (const auto it = best.find(key); it != best.end() && it->second <= cost + 1.f)
                         continue;
-                    it->second = cost;
+                    // Even adjacent dry grid points can straddle water.
+                    // Check the middle before simplifying the path. On a
+                    // swim, the whole channel must also have headroom.
+                    if (mWaterFloor)
+                    {
+                        if (!connects(current.mPoint, *next))
+                            continue;
+                    }
+                    else
+                    {
+                        StepFailure failure;
+                        if (!step(current.mPoint, (current.mPoint + *next) * 0.5f, false, &failure)
+                            && failure == StepFailure::Water)
+                            continue;
+                    }
+                    best.insert_or_assign(key, cost);
                     open.emplace(cost + 2.2f * (end - *next).length(), static_cast<int>(nodes.size()));
                     nodes.push_back(node);
                 }
@@ -349,6 +658,19 @@ namespace MWAccessibility
             }
         }
         return exit;
+    }
+
+    bool WalkSurface::canFinishWading(const osg::Vec3f& pos, const osg::Vec3f& bank, float yaw) const
+    {
+        const auto delta = bank - pos;
+        const float radius = std::max(mHalf.x(), mHalf.y());
+        const float distance = std::hypot(delta.x(), delta.y());
+        // Do not turn back after passing the bank or extend local recovery
+        // across a stretch of water. The exit itself was measured on foot.
+        if (distance < radius * 0.5f || distance > 3 * radius || mDeepWater(pos) || mDeepWater(bank))
+            return false;
+        const osg::Vec3f heading(std::sin(yaw), std::cos(yaw), 0);
+        return delta * heading > 0.f && connects(pos, bank);
     }
 
     bool isClosedWalkDoor(const MWWorld::Ptr& door)

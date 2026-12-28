@@ -1,0 +1,10 @@
+{
+  "cell": "Darvonis",
+  "start": [195602.53125, -140192.8125, 612.0003051757812],
+  "target": [191805.34375, -134010.125, 1625.1824951171875],
+  "kind": "door",
+  "record": "door_dwrv_load00",
+  "tolerance": 3,
+  "timeout": 240,
+  "doorExit": true
+}

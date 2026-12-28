@@ -1,6 +1,8 @@
 #include "physicssystem.hpp"
 
 #include <algorithm>
+#include <cmath>
+#include <limits>
 #include <memory>
 #include <vector>
 
@@ -269,6 +271,56 @@ namespace MWPhysics
                 result.mHitObject = ptrHolder->getPtr();
         }
         return result;
+    }
+
+    static float slowFallFactor(const MWMechanics::MagicEffects& effects)
+    {
+        const float magnitude = effects.getOrDefault(ESM::MagicEffect::SlowFall).getMagnitude();
+        return 1.f - std::clamp(magnitude * 0.005f, 0.f, 1.f);
+    }
+
+    bool PhysicsSystem::previewWalk(const MWWorld::ConstPtr& actor, const osg::Vec3f& start, const osg::Vec3f& velocity,
+        const WalkPreview& preview) const
+    {
+        const auto* body = getActor(actor);
+        if (!body || velocity.z() != 0.f || velocity.length2() == 0.f || preview.mPath.empty()
+            || preview.mPath.size() > 180)
+            return false;
+        const float yaw = body->isRotationallyInvariant() ? 0.f : std::atan2(velocity.x(), velocity.y());
+        const osg::Quat rotation(yaw, osg::Vec3f(0, 0, -1));
+        btCollisionObject probe;
+        probe.setCollisionShape(body->getConvexShape());
+        probe.setWorldTransform(btTransform(Misc::Convert::toBullet(rotation), Misc::Convert::toBullet(start)));
+        const float slowFall = slowFallFactor(actor.getClass().getCreatureStats(body->getPtr()).getMagicEffects());
+        ActorFrameData data(probe, body->getHalfExtents().z(), slowFall, start, velocity);
+        mTaskScheduler->previewWalk(data, MWMechanics::getAirMovementFactor(body->getPtr()), preview);
+        return true;
+    }
+
+    bool PhysicsSystem::isActorPathClear(
+        const MWWorld::ConstPtr& actor, const osg::Vec3f& from, const osg::Vec3f& to) const
+    {
+        const auto* body = getActor(actor);
+        if (!body)
+            return false;
+        // Actors rotate about Z only, including while swimming. Use the
+        // prospective facing without rotating or moving the real actor.
+        const auto delta = to - from;
+        const float yaw = body->isRotationallyInvariant() ? 0.f : std::atan2(delta.x(), delta.y());
+        const osg::Quat rotation(yaw, osg::Vec3f(0, 0, -1));
+        // Match MovementSolver::move. For compatibility with the game's
+        // collision meshes, movement uses the scaled half-height even
+        // when the mesh has a different translation.
+        const osg::Vec3f offset(0.f, 0.f, body->getHalfExtents().z());
+        const auto a = Misc::Convert::toBullet(from + offset);
+        const auto b = Misc::Convert::toBullet(to + offset);
+        const auto facing = Misc::Convert::toBullet(rotation);
+        btCollisionWorld::ClosestConvexResultCallback callback(a, b);
+        callback.m_collisionFilterGroup = CollisionType_Actor;
+        callback.m_collisionFilterMask = CollisionType_World | CollisionType_HeightMap | CollisionType_Door;
+        mTaskScheduler->convexSweepTest(
+            body->getConvexShape(), btTransform(facing, a), btTransform(facing, b), callback);
+        return !callback.hasHit();
     }
 
     bool PhysicsSystem::getLineOfSight(const MWWorld::ConstPtr& actor1, const MWWorld::ConstPtr& actor2) const
@@ -665,8 +717,7 @@ namespace MWPhysics
             physicActor->setCanWaterWalk(waterCollision);
 
             // Slow fall reduces fall speed by a factor of (effect magnitude / 200)
-            const float slowFall
-                = 1.f - std::clamp(effects.getOrDefault(ESM::MagicEffect::SlowFall).getMagnitude() * 0.005f, 0.f, 1.f);
+            const float slowFall = slowFallFactor(effects);
             const bool isPlayer = ptr == world->getPlayerConstPtr();
             const bool godmode = isPlayer && world->getGodModeState();
             const bool inert = stats.isDead()
@@ -869,6 +920,31 @@ namespace MWPhysics
     {
         if (mDebugDrawEnabled)
             mDebugDrawer->drawContactPoint(position, normal, 0, 0, btVector3(1, 0, 0));
+    }
+
+    ActorFrameData::ActorFrameData(
+        btCollisionObject& probe, float halfHeight, float slowFall, const osg::Vec3f& start, const osg::Vec3f& velocity)
+        : mPosition(start)
+        , mStandingOn(nullptr)
+        , mIsOnGround(true)
+        , mIsOnSlope(false)
+        , mWalkingOnWater(false)
+        , mInert(false)
+        , mCollisionObject(&probe)
+        , mSwimLevel(std::numeric_limits<float>::lowest())
+        , mSlowFall(slowFall)
+        , mMovement(velocity)
+        , mWaterlevel(mSwimLevel)
+        , mHalfExtentsZ(halfHeight)
+        , mOldHeight(0)
+        , mStuckFrames(0)
+        , mFlying(false)
+        , mWasOnGround(true)
+        , mIsAquatic(false)
+        , mWaterCollision(false)
+        , mSkipCollisionDetection(false)
+        , mIsPlayer(false)
+    {
     }
 
     ActorFrameData::ActorFrameData(

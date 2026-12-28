@@ -1,0 +1,10 @@
+{
+  "cell": "Rilsoan",
+  "start": [49720.6484375, -230595.84375, 245.38156127929688],
+  "target": [48032.0, -229120.0, -480.0],
+  "kind": "door",
+  "record": "ex_vivec_grate_01",
+  "tolerance": 3,
+  "timeout": 130,
+  "doorExit": true
+}

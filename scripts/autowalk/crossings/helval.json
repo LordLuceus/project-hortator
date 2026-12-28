@@ -1,0 +1,10 @@
+{
+  "cell": "Uddanu",
+  "start": [63089.55078125, -442488.65625, 3557.09326171875],
+  "target": [60296.84765625, -446889.03125, 5875.9150390625],
+  "kind": "door",
+  "record": "ex_velothi_loaddoor_01",
+  "tolerance": 3,
+  "timeout": 240,
+  "doorExit": true
+}

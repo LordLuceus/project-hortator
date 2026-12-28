@@ -293,7 +293,7 @@ rather than assuming a category has gone missing.
 | Key | Action |
 | --- | --- |
 | **Enter** | Face the target (turn to look directly at it) |
-| **Shift + Enter** | Auto-walk to the target |
+| **Shift + Enter** | Auto-walk to the target. At a crossing warning, press again to accept, Home for details or Escape to cancel |
 | **Ctrl + Enter** | Toggle the audio beacon on the target |
 | **Ctrl + Shift + Enter** | Teleport to the target — a last resort for somewhere auto-walk genuinely can't reach. Warns before it acts, and is unavailable during character creation (see **When auto-walk can't get there** below) |
 | **Space** | Activate the target (open, take, talk, etc.) — falls back to normal Activate if nothing is selected |
@@ -498,14 +498,10 @@ roads inside buildings and decorative Daedric paving are not included.
 
 ## Auto-walk in depth
 
-Auto-walk steers you to your selected target, routing around walls and other
-obstacles, opening ordinary closed doors in your way, and warning you up front
-about hazards (deep water, steep drops). That advance warning is given only on
-long cross-country routes — on a short walk you may reach the hazard before
-anything is said, so silence is not a promise that the way is clear. It opens
-only safe doors: a **locked** or **trapped** door is never forced, so auto-walk
-can never spring a trap on you. Passing such a door — a locked house as you
-cross a town, say — doesn't interrupt the walk.
+Auto-walk steers you to your selected target and opens ordinary closed
+doors along the way. It leaves locked and trapped doors alone. On long
+cross-country walks it can warn you about steep drops or deep water up
+ahead. Some hazards are hard to detect, especially on unfamiliar terrain.
 
 Indoors, auto-walk checks for locked or trapped doors and gaps too narrow
 to steer through. It looks for another way through before telling you what
@@ -520,6 +516,16 @@ your starting point.
 directly above or below it, auto-walk looks for a route to the right
 floor. It can finish beside the saved spot on that floor. For people and
 objects, it checks that you can reach them before announcing arrival.
+If a wall or hillside blocks the way to a door, auto-walk can also
+look for a place to use the door from the other side.
+
+A door above you can sound close and still take a long walk to reach.
+Outdoors, auto-walk checks for paths that lead away from the door or
+downhill first, then wind back up to it. It checks the ground between
+sections of a path that the map shows as separate. A detour can take
+you past enemies. Press a movement key to stop if you need to fight
+or turn back. If the way up goes through a building, you still need
+to choose the doors along the way.
 
 On stairs and ramps, auto-walk follows the turns between floors. If a
 raised step catches your feet, it checks the landing before trying a short
@@ -530,16 +536,253 @@ of swinging doors. If someone blocks a narrow gap and a sidestep won't
 get you past, auto-walk tells you who's in the way and tries to slip by.
 
 On the way to a land target, auto-walk looks for a route over supported
-ground, including docks and bridges. If you're already swimming, it tries
-to surface and reach a nearby bank or ramp, then resumes the trip. If it
-can't find a way ashore or stops making progress, it says so and gives you
+ground, including docks and bridges. It checks the depth between
+turns. If the next steps would take you into deep water, it can brake
+and check the route again. If it still can't get past on foot, it
+may offer a swim or stop before entering the water.
+
+If you're already swimming, it tries to surface and reach a nearby bank
+or ramp. Once you get a foothold, it can finish wading up the ramp
+before checking the rest of the walk. If you start a walk too far
+from a nearby exit, it can offer a longer swim
+to a bank on the way to your target. If you're at the surface and the map
+is still loading, it can wait up to eight seconds for a way out to appear.
+It skips the wait during combat or a timed movement effect. Press **Shift + Enter** again to accept a swim.
+If it can't find a way ashore or stops making progress, it gives you
 back control **while you're still in the water**. You can still select an
 underwater target for a swim.
 
+### When auto-walk offers a crossing
+
+Auto-walk looks for a way to walk there first. It can also plan a trip
+that crosses a gap, descends to a beach and swims to another bank. It
+checks whether you can continue from each landing. A trip can include
+several crossings, including a stretch of damaging ground before or
+after a drop. You can stop on the safe ground between them.
+
+A route down can involve several ledges or a final drop into deep water.
+The first warning can tell you about a jump, a later drop into water or
+the likely health cost of another fall. Press **Home** for details before
+you commit. You might be unable to climb back up. If a later dive would
+leave too little air to surface, auto-walk can warn you before you descend.
+
+The game pauses for a short warning before each crossing. Press **Home**
+to hear the approach, risks and spell durations for that crossing. Press
+**Home** again to repeat the details. The game stays paused while you
+decide, so your spells keep their remaining time.
+
+Press **Shift + Enter** again to accept this crossing, or **Escape** to
+cancel. Holding the keys down won't confirm. You can cancel, prepare a
+spell or try another approach. When you accept a drop, auto-walk
+checks the same edge and where you can walk after landing. If the
+risk or the route has changed, it can stop before you move.
+
+If you're already in combat when the game pauses at a crossing,
+you'll hear how much health you have left. A new hit on the way
+to the crossing cancels it.
+
+### Detours and stops
+
+A route up a hill or around a wall can start out heading away from
+your target. Auto-walk can check for a way round from the far end
+and follow the detour even while the distance to the target increases.
+
+If a new outdoor walk needs more map data while you're standing on
+land, you may hear “Game paused while the map loads.” Your spells
+keep their remaining time. Press **Escape** to cancel. Otherwise,
+auto-walk starts as soon as the route is ready or tells you why
+it can't continue. This can take 20 to 30 seconds, sometimes
+longer on a slow load.
+
+If you hear “Checking for a detour while the map loads,” the game
+is still running. Once the area under you has loaded, auto-walk
+skips these unpaused waits during combat or a timed movement effect
+such as Slowfall. If a search falls short while nearby terrain is
+still loading, you can try again once it has loaded.
+
+For a long detour to an outdoor door or object, listen for the
+distance along the route. When the walk to the start of a drop or
+swim is itself a long detour, the warning gives that distance first.
+A long run can drain your fatigue. If you're hit in combat on foot and
+have half your health or less, auto-walk can pause once on a long detour.
+On a shorter walk to an outdoor door or object, it can also pause
+if you're pinned in place or trying to get round an obstruction.
+
+- **Home** gives your health, target and distance left to walk.
+- **Escape** stops the walk and lets you take over.
+- **Shift + Enter** continues without another combat pause on this
+  walk. Enemies can still kill you.
+
+The pause doesn't cover every attack. In particular, auto-walk
+won't interrupt a jump or swim for it. A movement key still stops
+auto-walk at any time.
+
+If the character gets stuck, auto-walk can try a sidestep or a detour
+on foot. If the same turn blocks you twice, it can look for a way to
+rejoin the path beyond the turn. On a slope, it can take a wider turn
+if you slide back to the same spot. If you slip to one side it can
+step back onto the path where it finds solid footing. After a running
+sidestep or a failed attempt to walk round the turn, it checks again
+from your new position.
+
+If a person or creature is in the way, auto-walk can check for
+space to walk around them. If you hear “Trying to move past” and a
+name, auto-walk is trying to let you through a crowded spot. At a
+tight turn it can back up if there is room to return safely. It can
+also check for a new route if more of the map has loaded. If that
+route is longer, auto-walk measures progress along the new path.
+
+If detours keep bringing you back to the same spot, auto-walk stops
+and tells you. Repeated attempts won't trigger a sideways jump. It
+can still hop onto a step after checking the height and landing. If
+it can't verify the jump, it tells you and stops. If you get stuck on
+the way to a crossing, over water or during a dive, auto-walk tells
+you which part it couldn't finish.
+
+If you hear that auto-walk reached its search limit, it couldn't verify a
+route in the area it checked. You may hear which part it was checking,
+such as a way up, a way down or a way out of the water. For an
+underwater target, it can tell you whether it was still checking
+the swim or had reached the dive.
+A way through may still exist. When every blocked step failed the same
+check, you may hear that there was too little room, too steep a slope or
+no firm ground for the next step. You may also hear a specific reason,
+such as a locked door, too little breath to surface again or a Levitation
+spell that may end too soon.
+
+On a steep hillside, auto-walk checks the ground beside a possible
+path. It can take a wider turn when both sides slope too steeply
+to stand on.
+
+### Approaching a crossing
+
+If the bank near your destination is too steep, auto-walk can check for
+another place to get out and walk the rest of the way. The announced
+swim distance includes the detour to that landing. If your feet touch
+bottom before a turn, auto-walk checks whether it can keep wading
+within the same crossing or walk to the exit. If you get stuck wading
+up the bank, it can try a short walk around the obstruction to the
+same exit. It can also check a longer swim around an obstruction on
+the way to a bank or a dive. If a swimmer blocks your path, auto-walk
+can steer around them and rejoin the same swim.
+
+You may swim or wade under a low bridge or pier. When wading,
+auto-walk checks headroom from the bottom. With Water Walking,
+it checks for enough room to stand above the water.
+
+The way down may be off to the side. If the direct descent is blocked,
+auto-walk can look for another edge where it can land and continue
+toward your target. Even if the map has no path to the destination,
+auto-walk can check for a descent from ground it can reach on foot.
+Press **Home** to hear the distance to that edge before the description
+of the drop. Once you confirm, you may start out heading
+away from the target. Auto-walk checks the ground under your feet
+and the landing again at the edge. If it can't verify the takeoff or
+the landing, it tells you and stops before starting the descent.
+
+### Drops, jumps and Slowfall
+
+On a steep ramp, the uphill side can lift you higher than the ground
+directly below you. Auto-walk allows for this when it estimates the drop.
+It can also check how far a jump over a low wall will carry you and
+look for a landing on a ledge or roof below. After a drop it checks
+the next stretch from where you actually landed. Press **Escape**
+during the next warning to stay there.
+
+A heavy pack can limit how high you can jump. Auto-walk may walk up to
+a low wall to save fatigue for the jump. Slowfall doesn't help you jump
+higher. On a hillside, auto-walk looks for footing partway down and
+estimates the damage from both drops. If the estimated damage would
+kill you, auto-walk stops and explains the risk.
+
+Slowfall needs to last through the descent, including the time it takes
+to reach the edge. If it may wear off too soon, the warning includes
+possible damage without it. Once you accept that risk, auto-walk can
+continue when the spell runs out after you start moving.
+
+**You can still take damage.** The fall estimate is approximate, and
+contact with dangerous ground can hurt you. Auto-walk checks again when
+you confirm and before you leave safe ground. If you move or change
+targets while you decide, auto-walk cancels the offer. If it can no
+longer verify the takeoff, landing or route through the water, it
+stops and tells you which check failed.
+
+### After you confirm
+
+Before leaving safe ground, auto-walk checks how much spell time you
+need from where you actually are. A delay or detour can leave too
+little time to land or finish a swim. If the risk increases, auto-walk
+stops. If it offers a revised crossing, press **Home** for details,
+**Shift + Enter** to accept it or **Escape** to cancel.
+
+For damaging ground, both warnings give the estimated health cost and
+your current health. The estimate assumes a steady walk. Getting stuck
+on the surface can cost more.
+
+If more of the map loads while you listen, auto-walk can recheck the
+original route into the water, the swim and the walk from the landing.
+Your choice still covers only the crossing you heard. If the approach,
+the crossing itself or the estimated risk changes, auto-walk stops
+and tells you what changed. If a safe walk from your starting point
+becomes available, auto-walk tells you. Start it again to take that route.
+
+If you get stuck on the walk to a crossing, auto-walk can try a short
+detour over dry ground. It can try again at a later bend once you've
+made progress. It keeps the same crossing and checks the
+takeoff again. If you take damage in combat on the approach, auto-walk
+stops so you can respond. Once you enter the crossing, it keeps following
+the plan during combat. You can still stop it manually. The health estimate
+covers falls and damaging ground. It can't predict attacks. Slaughterfish
+can still kill you during a long swim.
+
+Auto-walk can slow down to save fatigue as you approach water or swim
+at the surface. It leaves your Always Run setting unchanged. If you get
+too tired to continue, auto-walk stops.
+
+Approval ends at the far side. Auto-walk checks the rest of the trip
+from where you landed. A second hazard needs a new decision.
+On the water, a change such as casting Water Walking or having it wear
+off can prompt you again for the remaining crossing. If a low bridge
+blocks your way after you cast the spell, auto-walk can offer a detour
+to the same bank. If the spell ends in the shallows, auto-walk checks
+the way to shore from your feet. It can resume walking if there is
+firm footing all the way to the bank.
+
+### Diving and checking your breath
+
+For a submerged target, auto-walk looks for room to dive and get within
+reach. It asks for your agreement before you leave land. A new long swim
+to an underwater target also needs confirmation if you are already at
+the surface. A short, clear dive from the water can start directly if
+you have enough air to get back up. Otherwise, auto-walk checks for a
+closer place to dive. It can stop at the surface and explain the risk.
+
+At a steep bank, auto-walk can look for a place to step into the water
+and a swim that continues beyond it. If the way down goes under a shelf
+or round a bend, listen for the distance you'll swim underwater. Press
+**Home** during the warning to hear how far below the surface the target
+is. **Auto-walk stops at the target.** Leave enough air to get back out.
+
+Slowfall can protect you on a descent. Water Walking can keep you on the
+surface, but you'll need to end it to dive. Watch your breath even if you
+have Water Breathing. Press **H** to check your breath in the accessible
+HUD. Auto-walk waits while the HUD is open. Close it to continue the
+same crossing. Spells can wear off once you resume.
+
+**Cancelling stops auto-walk where you are.** If you're already
+in the water, you may need to surface or swim to shore yourself.
+If you stop on a hillside after landing, press **Shift + Enter** to
+plan the rest of the walk from there. A descent to water needs fresh
+confirmation. The warning estimates the risk of a full fall over the
+remaining drop. You can take less damage or none if you keep contact
+with the slope.
+
+### Obstacles and jumps
+
 If you hear **“Jumping a low obstacle,”** auto-walk has found room for a
 running jump. It respects your usual run setting on the approach and runs
-for takeoff. If you hear that a narrow passage blocks the route, you may
-still be able to cross manually.
+for takeoff. If you hear that a narrow passage blocks the route, auto-walk
+couldn't verify a clear way through. It stops before the passage.
 
 Some obstacles only become apparent along the way. If you reach a locked or
 trapped door that blocks your path, auto-walk can stop there and tell you why.
@@ -562,11 +805,16 @@ side.
   slow down freely along the way.
 - On arrival it announces "Arrived at *name*." A person or object must be
   within reach, even when you're directly above or below it. If auto-walk
-  can't find a safe route to that level, it stops and tells you. If it
-  reaches the end of a route just short of the target, it turns to face
-  the target and tells you how far short it is (and
-  whether the target is above or below you) so you can finish on foot — the audio
-  beacon (**Ctrl + Enter**) is the easiest way to find the last stretch by ear.
+  can't find a safe route to that level, it stops and tells you.
+  It checks for a door or item within reach as you take the last step.
+  If you still stop just short, it checks whether you can take one
+  more step on solid ground to get within reach.
+  On a slope you may be standing above or below the expected spot.
+  If you can't walk to it, auto-walk can check once for another approach.
+  If it still stops short, it faces the target and tells you the distance
+  and any significant height difference. If you are close enough but
+  something blocks the interaction, you will hear that too. You can use
+  the audio beacon (**Ctrl + Enter**) to follow the last stretch by ear.
 
 Auto-walk follows the game's navigation mesh — an invisible map of walkable
 ground that the engine builds in the background as you explore. Auto-walk may
@@ -704,8 +952,8 @@ next waypoint. You can still fall with either character size.
 
 On routes that use fall protection, auto-walk tries to return you to safe
 ground if a drop threatens a large share of your remaining health. If you hear
-*"Path drops off. Cannot reach … safely."*, try another approach. Smaller falls
-can still hurt you.
+*“The path drops away. Auto-walk returned you to safe ground,”* try another
+approach. Smaller falls can still hurt you.
 
 - **Carry a levitation option** (spell, potion, or scroll) when exploring Dwemer
   ruins and other complex multi-level interiors. If auto-walk reports it can't
@@ -780,5 +1028,16 @@ When something goes wrong, the most useful report includes:
   whether **retrying** auto-walk eventually worked.
 - The OpenMW log file, which records diagnostic detail that helps pin down
   problems: `Documents\My Games\OpenMW\openmw.log`.
+
+**Copy the log before starting OpenMW again.** Each launch replaces it.
+If auto-walk goes wrong while you're moving, you can stop it as usual.
+Note the destination and approximate time so we can find the attempt.
+
+Auto-walk keeps up to 64 recent movement samples in memory. A refusal,
+stop, recovery attempt or loss of health can write these to the log.
+They include in-game positions, movement controls, health, fatigue,
+breath and Slowfall time. A walk that loses health also records how it
+ended. No test mode is needed. The log stays on your computer until you
+share it. Review it first if you'd like to remove personal folder names.
 
 Thank you for testing, and for helping make Morrowind playable for everyone.

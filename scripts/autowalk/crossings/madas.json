@@ -1,0 +1,10 @@
+{
+  "cell": "Urshilaku Camp",
+  "start": [-26839.052734375, 150933.8125, 787.2369995117188],
+  "target": [-24175.71875, 155795.859375, -677.9840087890625],
+  "kind": "door",
+  "record": "ex_cave_door_01",
+  "tolerance": 3,
+  "timeout": 275,
+  "doorExit": true
+}

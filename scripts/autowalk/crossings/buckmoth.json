@@ -1,0 +1,8 @@
+{
+  "cell": "Buckmoth Legion Fort",
+  "start": [-14546.295, 51901.559, 2065.0],
+  "target": [-12484.604, 44757.016, 3089.868],
+  "kind": "point",
+  "tolerance": 64,
+  "timeout": 240
+}

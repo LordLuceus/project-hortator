@@ -2441,13 +2441,17 @@ namespace MWWorld
                 continue;
 
             MWMechanics::DynamicStat<float> health = stats.getHealth();
-            health.setCurrent(health.getCurrent() - healthPerSecond * MWBase::Environment::get().getFrameDuration());
+            const float damage = healthPerSecond * MWBase::Environment::get().getFrameDuration();
+            health.setCurrent(health.getCurrent() - damage);
             stats.setHealth(health);
 
             if (healthPerSecond > 0.0f)
             {
                 if (actor == getPlayerPtr())
+                {
+                    MWAccessibility::Scanner::instance().autoWalker().accountCrossingDamage(damage, object);
                     MWBase::Environment::get().getWindowManager()->activateHitOverlay(false);
+                }
 
                 auto healthDamage = ESM::RefId::stringRefId("Health Damage");
                 if (!MWBase::Environment::get().getSoundManager()->getSoundPlaying(actor, healthDamage))
@@ -2475,13 +2479,17 @@ namespace MWWorld
                 continue;
 
             MWMechanics::DynamicStat<float> health = stats.getHealth();
-            health.setCurrent(health.getCurrent() - healthPerSecond * MWBase::Environment::get().getFrameDuration());
+            const float damage = healthPerSecond * MWBase::Environment::get().getFrameDuration();
+            health.setCurrent(health.getCurrent() - damage);
             stats.setHealth(health);
 
             if (healthPerSecond > 0.0f)
             {
                 if (actor == getPlayerPtr())
+                {
+                    MWAccessibility::Scanner::instance().autoWalker().accountCrossingDamage(damage, object);
                     MWBase::Environment::get().getWindowManager()->activateHitOverlay(false);
+                }
 
                 auto healthDamage = ESM::RefId::stringRefId("Health Damage");
                 if (!MWBase::Environment::get().getSoundManager()->getSoundPlaying(actor, healthDamage))

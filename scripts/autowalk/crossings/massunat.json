@@ -1,0 +1,10 @@
+{
+  "cell": "Uddanu",
+  "start": [67928.1875, -455791.53125, 8731.763671875],
+  "target": [72142.3125, -455366.03125, 6937.84814453125],
+  "kind": "door",
+  "record": "door_cavern_doors10",
+  "tolerance": 3,
+  "timeout": 275,
+  "doorExit": true
+}

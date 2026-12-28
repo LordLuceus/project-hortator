@@ -1,0 +1,21 @@
+{
+  "cell": "Ebon Tower",
+  "start": [
+    40971.1796875,
+    -137917.625,
+    871.4597778320312
+  ],
+  "target": [
+    37436.94140625,
+    -134602.796875,
+    101.02444458007812
+  ],
+  "kind": "door",
+  "record": "ex_cave_door_01",
+  "tolerance": 3,
+  "timeout": 120,
+  "crossings": [
+    "confirm"
+  ],
+  "doorExit": true
+}

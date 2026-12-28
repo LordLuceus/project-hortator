@@ -1,0 +1,10 @@
+{
+  "cell": "-20,25",
+  "start": [-161064.28125, 211083.515625, 3040.0],
+  "target": [-166084.390625, 205523.359375, 526.4696655273438],
+  "kind": "door",
+  "record": "BM_KA_door_dark",
+  "tolerance": 3,
+  "timeout": 120,
+  "doorExit": true
+}

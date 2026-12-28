@@ -1,0 +1,10 @@
+{
+  "cell": "Tel Aruhn, Tower Living Quarters",
+  "start": [4089.71826171875, 4110.07080078125, 14934.146484375],
+  "target": [4544.0, 4224.0, 14327.6005859375],
+  "kind": "door",
+  "record": "in_t_door_small",
+  "tolerance": 3,
+  "timeout": 120,
+  "doorExit": true
+}

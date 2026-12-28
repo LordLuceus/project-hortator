@@ -50,10 +50,11 @@ These are optional, independent cases. Start with `--configs off0 off1 off2` for
 three stock collision shapes. Repeat with `--walk` and with `--configs on1 --mod $mod`
 for the narrower body. A talk case must open dialogue. A door or object must be
 within activation reach. Disconnected destinations require an explicit
-`unreachable` result before movement. A blocked deck or lack of a way ashore
-requires `safe-stop`. The runner checks `refusal_reason` for the interface localization key
-that explains the obstruction, disconnected level or lack of a shore. A timeout,
-generic stop or abnormal game exit fails either check.
+`unreachable` result before movement. A blocked deck requires `safe-stop`. The runner
+checks `refusal_reason` for the interface localization key that explains an obstruction.
+For disconnected levels and the start in water below the Plaza it also checks the
+last search in the log. A search that ran out of nodes must report the limit.
+A timeout, generic stop or abnormal game exit fails these checks.
 
 | Cases | What to check |
 |---|---|
@@ -112,14 +113,31 @@ python scripts/autowalk/collision/run.py --cases sadrith-shore sadrith-entry viv
 Both shore routes must leave the water and finish the trip. In `sadrith-entry`
 the fixture moves the player from land to the submerged `sadrith-shore` start
 during an active walk. It must resume the original trip with no new command.
+In these tests, a second swim offer on the way out counts as failure.
+On a slope the player can start wading while the centre of the body is
+still above deeper water. Look for `autowalk wading onto bank` when the
+player continues up the same ramp before checking the rest of the walk.
 `vivec-retreat-swim` starts submerged and must reach Stendarr's Retreat after
 climbing out. `vivec-swim` starts below the Plaza
-with no nearby exit. `vivec-dive` must stay in the water and reach the
+with no nearby exit. This control limits navigation mesh queries to 16 nodes.
+It must report `unreachable` and `AutoWalkExitSearchLimit` within 15 seconds,
+without moving or jumping. With a larger search and the ramps loaded,
+the [crossing checks](../crossings/README.md) require the same trip to
+reach the door after confirmation and to stay put on cancellation.
+`vivec-dive` must stay in the water and reach the
 underwater point. The runner requires positive breath and fatigue during the
 swim and positive fatigue on reaching land. Check `min_swim_fatigue`,
 `shore_seconds` and `shore_fatigue` alongside the whole trip's `min_fatigue`.
 Always Run can drain fatigue after the player is back on land.
 The summary also records starting and minimum health, jump inputs and landings.
+The safety monitor logs each transition into swimming depth as
+`Collision swimming`, even between samples. The
+[crossing and exploration checks](../EXPLORATION.md#checking-permission-to-swim)
+compare these entries with the player's decisions. Some collision tests
+put the player in water deliberately to check recovery.
+
+When health drops, the monitor logs temporary spells and casters under `Collision spell during loss`.
+A spell can coincide with a fall or an attack even if it causes no damage itself.
 `recovered` indicates that the walker attempted recovery. See `recovery_actions`
 for the ordered decisions, including step-charge and shore events. Check `passed`
 for the actual outcome. Health loss is checked during simulation and again
@@ -148,7 +166,8 @@ raised surface. The `vivec-charge-turn` variant rotates the player during the re
 show realignment before takeoff. The runner compares yaw, turn input, stance and lateral drift
 with the checked heading and duration. See `jumps` in `summary.json` for the input, takeoff, landing and hold time.
 On the shorter deck the checked run would carry the player over water. The player must stay grounded
-and stop within six seconds. Swimming and damage fail all three cases.
+and stop within six seconds. Look for `AutoWalkStepJump` in the refusal.
+Swimming and damage fail all three cases.
 
 Both hazard routes start on land and enter water during a walk. The fixture takes 4 health points
 three times. In Sadrith Mora all three ticks occur while swimming. In Vivec the first hit occurs
@@ -169,8 +188,9 @@ python scripts/autowalk/collision/run.py --cases $saved --configs off1 --walk
 
 The bank routes must use the stairs in both directions. The player can stop beside the saved
 position, within the fixture's horizontal tolerance. At the bank and the lighthouse, the walk
-must end on the ground within 48 units of the saved height. In Vivec, expect `AutoWalkUnsafe`
-before moving.
+must end on the ground within 48 units of the saved height. In Vivec, expect a refusal
+before moving. Check for `AutoWalkAscentSearchLimit` if the search ran out of nodes
+or `AutoWalkNoConnection` if it ran out of alternatives.
 
 For the tight lower doorway, compare the walk to Phedre with a walk to the saved spot upstairs.
 With stock Cylinder, the player starts facing away from the door and needs time to turn.
@@ -364,6 +384,10 @@ The fixture leaves defeated creatures in the five tombs and Mzahnch, along with 
 and a rat in Addamasartus. It leaves the captives alone. Mzahnch, the cave and all tombs except Andrano
 use a fixed seed for leveled creatures. Both routes to Stendarr's Retreat use the same
 seed (19). The land route can involve wading, with live slaughterfish in the shallows.
+The [exploration runner](../EXPLORATION.md) also uses these fixtures.
+Its `--keep-actors` option skips the creature clearing script entirely, including
+in dungeons. The collision runner keeps its own route settings.
+
 Swimming and mid-trip water entry fixtures leave standard and small slaughterfish
 defeated. To isolate movement after an attack on a wading route, repeat the same command
 with `--clear-fish`. Keep both results. The summary records the fixture setting in

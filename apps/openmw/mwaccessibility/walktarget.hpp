@@ -3,7 +3,10 @@
 
 #include "roadroutes.hpp"
 
+#include <osg/BoundingBox>
 #include <osg/Vec3f>
+
+#include <algorithm>
 
 #include <cmath>
 #include <optional>
@@ -90,6 +93,20 @@ namespace MWAccessibility
     inline bool retryPartialWalk(bool exterior, bool finalApproach, float remaining, unsigned retries)
     {
         return exterior && !finalApproach && remaining > 700.f && retries < 8;
+    }
+
+    // A tall door may have its origin well above the threshold, and the
+    // side nearest the player may be against a wall. Spread probes around
+    // the whole perimeter, leaving room within reach for a change in height.
+    inline osg::Vec3f doorApproachProbe(const osg::BoundingBox& box, const osg::Vec3f& direction, float reach)
+    {
+        const auto centre = box.center();
+        const float side = std::max(std::abs(direction.x()), std::abs(direction.y()));
+        if (side == 0.f)
+            return centre;
+        const osg::Vec3f point(centre.x() + direction.x() / side * (box.xMax() - centre.x()),
+            centre.y() + direction.y() / side * (box.yMax() - centre.y()), centre.z());
+        return point + direction * (0.65f * reach);
     }
 
     // Keep the nearest horizontal face even for doors with offset pivots. From

@@ -73,6 +73,8 @@ namespace MWPhysics
 
     struct ActorFrameData
     {
+        ActorFrameData(btCollisionObject& probe, float halfHeight, float slowFall, const osg::Vec3f& start,
+            const osg::Vec3f& velocity);
         ActorFrameData(Actor& actor, bool inert, bool waterCollision, float slowFall, float waterlevel, bool isPlayer);
         osg::Vec3f mPosition;
         osg::Vec3f mInertia;
@@ -83,7 +85,7 @@ namespace MWPhysics
         const bool mInert;
         btCollisionObject* mCollisionObject;
         const float mSwimLevel;
-        const float mSlowFall;
+        float mSlowFall;
         osg::Vec2f mRotation;
         osg::Vec3f mMovement;
         osg::Vec3f mLastStuckPosition;
@@ -212,6 +214,11 @@ namespace MWPhysics
         RayCastingResult castSphere(const osg::Vec3f& from, const osg::Vec3f& to, float radius,
             int mask = CollisionType_Default, int group = 0xff) const override;
 
+        bool previewWalk(const MWWorld::ConstPtr& actor, const osg::Vec3f& start, const osg::Vec3f& velocity,
+            const WalkPreview& preview) const override;
+        bool isActorPathClear(
+            const MWWorld::ConstPtr& actor, const osg::Vec3f& from, const osg::Vec3f& to) const override;
+
         /// Return true if actor1 can see actor2.
         bool getLineOfSight(const MWWorld::ConstPtr& actor1, const MWWorld::ConstPtr& actor2) const override;
 
@@ -238,7 +245,7 @@ namespace MWPhysics
         float getPhysicsDt() const { return mPhysicsDt; }
 
         /// Get bounding box in world space of the given object.
-        osg::BoundingBox getBoundingBox(const MWWorld::ConstPtr& object) const;
+        osg::BoundingBox getBoundingBox(const MWWorld::ConstPtr& object) const override;
 
         /// Queues velocity movement for a Ptr. If a Ptr is already queued, its velocity will
         /// be overwritten. Valid until the next call to stepSimulation

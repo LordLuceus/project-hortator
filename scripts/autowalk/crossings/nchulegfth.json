@@ -1,0 +1,10 @@
+{
+  "cell": "Fort Umbermoth",
+  "start": [306021.96875, -147100.046875, 375.1031188964844],
+  "target": [301974.65625, -142511.578125, 1063.3709716796875],
+  "kind": "door",
+  "record": "door_dwrv_load00",
+  "tolerance": 3,
+  "timeout": 120,
+  "doorExit": true
+}

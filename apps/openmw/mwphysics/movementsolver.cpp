@@ -253,11 +253,15 @@ namespace MWPhysics
                     // NOTE: this modifies newPosition and velocity on its own if successful
                     usedStepLogic = stepper.step(newPosition, velocity, remainingTime, seenGround, iterations == 0);
                 }
-                auto* ptrHolder = static_cast<PtrHolder*>(tracer.mHitObject->getUserPointer());
-                if (Object* hitObject = dynamic_cast<Object*>(ptrHolder))
+                // Only real actors in the world may trigger scripted collisions.
+                if (actor.mCollisionObject->getBroadphaseHandle())
                 {
-                    hitObject->addCollision(
-                        actor.mIsPlayer ? ScriptedCollisionType_Player : ScriptedCollisionType_Actor);
+                    auto* ptrHolder = static_cast<PtrHolder*>(tracer.mHitObject->getUserPointer());
+                    if (Object* hitObject = dynamic_cast<Object*>(ptrHolder))
+                    {
+                        hitObject->addCollision(
+                            actor.mIsPlayer ? ScriptedCollisionType_Player : ScriptedCollisionType_Actor);
+                    }
                 }
             }
             if (usedStepLogic)

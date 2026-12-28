@@ -4,12 +4,16 @@
 #include "../mwbase/world.hpp"
 
 #include "../mwworld/class.hpp"
+#include "../mwworld/esmstore.hpp"
 #include "../mwworld/player.hpp"
 
 #include "../mwmechanics/creaturestats.hpp"
 #include "../mwmechanics/magiceffects.hpp"
 
+#include <algorithm>
+
 #include <components/esm3/loadmgef.hpp>
+#include <components/esm3/loadskil.hpp>
 
 namespace MWMechanics
 {
@@ -21,6 +25,14 @@ namespace MWMechanics
     bool isPlayerInCombat()
     {
         return MWBase::Environment::get().getWorld()->getPlayer().isInCombat();
+    }
+
+    float getAirMovementFactor(const MWWorld::Ptr& actor)
+    {
+        const auto& gmst = MWBase::Environment::get().getESMStore()->get<ESM::GameSetting>();
+        static const float base = gmst.find("fJumpMoveBase")->mValue.getFloat();
+        static const float mult = gmst.find("fJumpMoveMult")->mValue.getFloat();
+        return std::min(1.f, base + mult * actor.getClass().getSkill(actor, ESM::Skill::Acrobatics) / 100.f);
     }
 
     bool canActorMoveByZAxis(const MWWorld::Ptr& actor)

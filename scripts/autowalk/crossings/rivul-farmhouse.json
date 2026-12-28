@@ -1,0 +1,10 @@
+{
+  "cell": "Shipal-Sharai",
+  "start": [1985.6217041015625, -400816.90625, 4347.06787109375],
+  "target": [199.57240295410156, -408026.65625, 5973.103515625],
+  "kind": "door",
+  "record": "hlaal_loaddoor_01",
+  "tolerance": 3,
+  "timeout": 240,
+  "doorExit": true
+}

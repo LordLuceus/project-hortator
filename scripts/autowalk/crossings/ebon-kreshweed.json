@@ -1,0 +1,10 @@
+{
+  "cell": "Ebon Tower",
+  "start": [51633.422, -144164.953, 2010.63],
+  "kind": "object",
+  "record": "flora_kreshweed_02",
+  "target": [46611.906, -138773.812, 418.718],
+  "tolerance": 3,
+  "timeout": 125,
+  "crossings": ["confirm"]
+}

@@ -14,6 +14,12 @@ the bank return from Renee. Those routes need additional setup and are outside t
 The [extended collision suite](collision/README.md) compares all six setups in five ancestral tombs
 including Andrano, Addamasartus cave, two staircases, a bridge and a cross-country walk. Its runner supplies
 the character, cleared dungeons and collision settings in disposable profiles.
+The [crossing tests](crossings/README.md) cover consent, changes to spells, and both
+land and underwater destinations. The [exploration runner](EXPLORATION.md)
+uses a local game log or plugin list to sample outdoor and indoor journeys. It tests
+nearby starting points, restarts along the way, uphill returns and approaches to
+plants and containers. It compares outcomes across builds.
+
 Pass multiple files to run them in order. To run every example in PowerShell, use
 
 ```powershell
@@ -29,8 +35,9 @@ Game audio and Hortator speech are off during tests. Leave movement controls alo
 
 ## Add a route
 
-Copy an example. Use the cell name as accepted by OpenMW's `--start`, and world coordinates in
-engine units. The `start` values in an existing `[a11y] autowalk repath` log entry give a player
+Copy an example. For `cell` use a name accepted by OpenMW's `--start`, or an exterior
+grid pair such as `"-2,1"` without spaces. Use world coordinates in engine units for
+`start` and `target`. The `start` values in an existing `[a11y] autowalk repath` log entry give a player
 position. For a door or object use the reference's placement coordinates from the editor or plugin.
 The log's `rawEnd` can be a point on the mesh, far from that placement.
 
@@ -50,6 +57,9 @@ The log's `rawEnd` can be a point on the mesh, far from that placement.
   Exactly one reference in the player's interior or the currently loaded exterior cells must match
   the authored position within `tolerance` (default 2 units). The optional `record` narrows the search by base record ID.
   Arrival must put the player within the scanner's activation range. The runner does not activate the target.
+  For an authored door exit, set `"doorExit": true`. The character must settle on the ground within
+  32 horizontal units, up to 256 units below or 16 units above the exit. A different start is an
+  `invalid-exit` setup failure. Other routes keep the normal 64-unit limit in three dimensions.
 - **point** walks to exact waypoint coordinates. Omit `record`. Arrival must also fall within
   `tolerance` (default 64 units) in three dimensions. Tolerance checks the outcome without changing steering.
 - **nearby** uses a saved position like Mark or Back. Omit `record`. The harness checks that
@@ -74,6 +84,21 @@ The log's `rawEnd` can be a point on the mesh, far from that placement.
   must dispatch activation, even if a lock prevents opening. Set `expect` to `blocked` to require a
   solid obstruction within activation range. The `bank-activate-*.json` examples cover a jail door from
   two floors and conversation across a counter.
+- **crossings** is an optional list of responses, for example `["confirm", "cancel"]`. The harness
+  waits a second before each response. With no remaining response it stops at the prompt with
+  `confirmation-required`. Use `cancelled` to expect Escape. The crossing suite also uses `repeat`
+  (held Shift + Enter and then Home for full details), `move` (displace the player before confirming) and `reselect`
+  (press Shift + Enter with a different scanner selection). For stale-plan tests only, `advance`
+  releases the crossing pause so a timed fixture can change the world before confirmation.
+  The test action `delay` confirms and holds the dry approach for ten seconds
+  while spell time runs. Use it to test the second check before takeoff.
+  Use `hud` after `confirm` to open the accessible HUD during a swim, wait three seconds,
+  move down one row and close it. A low-health pause on a long detour uses the same
+  list of responses. A queued `confirm` can therefore continue into combat.
+  For a pause before movement while map data loads, use `map-cancel` to press Escape or
+  `map-hud` to open the HUD, wait two seconds, move down a row and close it. The test
+  checks that closing the HUD leaves the map pause in place. Ordinary map waits
+  need no response.
 - **expect** defaults to `pass`. For walking routes, `unreachable` requires a route refusal before moving.
   Use `safe-stop` when a replan fails after movement or when recovery finds no safe move or exit from water.
   A missing reference, generic stall or timeout fails both checks. The collision suite checks the trace
@@ -100,13 +125,17 @@ It leaves each profile there for inspection. Old run directories can be removed 
   sampling every frame so the trace shows the actual takeoff, landing and runout. It records position,
   walk activity, arrival, ground contact, swimming, submersion, health, fatigue, breath remaining,
   jump input, forward and sideways movement, yaw, requested run (`run`), actual stance (`running`)
-  and requested yaw change (`turn`). After a safety arrest the harness waits a quarter second and
+  and requested yaw change (`turn`). The `loading` column marks a wait for more map data
+  while paused. The `prompt` column starts when a crossing or combat decision is
+  announced. Check the game log to distinguish them. After a safety arrest the harness waits a quarter second and
   samples again to check where the player settled.
 - `missing-target` or `ambiguous-target` means the selector needs adjustment. `stopped` means the walk
   ended without arrival. `out-of-reach` or `outside-tolerance` means the independent arrival check failed.
   `wrong-level` means the walker reported arrival at a saved position outside the allowed height range.
   `no-dialogue` means NPC activation was dispatched but dialogue did not open.
   `timeout` is a walk deadline. `process-timeout` means the game did not exit within the wall-clock limit.
+  An unexpected dialogue or menu that stays open for a second during a walk ends the test with
+  `dialogue-opened` or `menu-opened`. The harness leaves the choice untouched.
 
 Exit code 0 requires every route to match its expected result and every engine process to exit cleanly. A failed run returns 1.
 Invalid arguments or route files return 2 before any game starts.

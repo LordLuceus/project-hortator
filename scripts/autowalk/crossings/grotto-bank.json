@@ -1,0 +1,9 @@
+{
+  "cell": "Gol Mok",
+  "start": [37292.9, -134855.6, -81.88],
+  "kind": "door",
+  "record": "ex_cave_door_01",
+  "target": [37436.941, -134602.797, 101.024],
+  "tolerance": 3,
+  "timeout": 30
+}

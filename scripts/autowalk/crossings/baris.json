@@ -1,0 +1,9 @@
+{
+  "cell": "Vesi-Dur Grotto",
+  "start": [-12.0116568, -270.928864, -28.1654968],
+  "target": [900.94873046875, -2317.905517578125, -1067.8797607421875],
+  "kind": "object",
+  "record": "TR_m4_O_Baris",
+  "tolerance": 3,
+  "timeout": 55
+}

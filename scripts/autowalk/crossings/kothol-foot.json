@@ -1,0 +1,10 @@
+{
+  "cell": "-19,-24",
+  "start": [-154632, -190212, 8040.661],
+  "target": [-154897.25, -189364.375, 8084.27197265625],
+  "kind": "door",
+  "record": "T_Glb_BlackDoor_02",
+  "tolerance": 3,
+  "timeout": 90,
+  "doorExit": true
+}

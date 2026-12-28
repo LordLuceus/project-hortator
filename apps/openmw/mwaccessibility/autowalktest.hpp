@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <vector>
 
 #include <osg/Vec3f>
 
@@ -41,9 +42,17 @@ namespace MWAccessibility
         std::string mKind;
         std::string mRecord;
         ESM::RefNum mRef;
+        bool mDoorExit = false;
         float mTolerance;
         float mTimeout;
         float mElapsed = 0;
+        std::vector<std::string> mCrossings;
+        std::size_t mChoice = 0;
+        bool mMapPausePending = false;
+        float mPromptTime = 0.f;
+        float mHudTime = 0.f;
+        float mGuiTime = 0.f;
+        bool mHudOpen = false;
         float mNextSample = 0;
         bool mMoved = false;
         bool mGround = false;

@@ -1,0 +1,10 @@
+{
+  "cell": "Vivec, Hlaalu",
+  "start": [20690.623046875, -84353.2421875, 1880.327880859375],
+  "target": [20242.7890625, -80930.234375, -251.7305908203125],
+  "kind": "door",
+  "record": "ex_vivec_grate_01",
+  "tolerance": 3,
+  "timeout": 120,
+  "doorExit": true
+}

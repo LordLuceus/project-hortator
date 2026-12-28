@@ -27,9 +27,18 @@ namespace MWPhysics
         const btVector3 motion
             = from - to; // FIXME: this is backwards; means ActorConvexCallback is doing dot product tests backwards too
         ActorConvexCallback traceCallback(actor, motion, btScalar(0.0), world);
-        // Inherit the actor's collision group and mask
-        traceCallback.m_collisionFilterGroup = actor->getBroadphaseHandle()->m_collisionFilterGroup;
-        traceCallback.m_collisionFilterMask = actor->getBroadphaseHandle()->m_collisionFilterMask;
+        if (const auto* proxy = actor->getBroadphaseHandle())
+        {
+            traceCallback.m_collisionFilterGroup = proxy->m_collisionFilterGroup;
+            traceCallback.m_collisionFilterMask = proxy->m_collisionFilterMask;
+        }
+        else
+        {
+            // A movement preview uses an unregistered copy of the actor's
+            // shape. Never let a query hit a projectile or another actor.
+            traceCallback.m_collisionFilterGroup = CollisionType_Actor;
+            traceCallback.m_collisionFilterMask = CollisionType_World | CollisionType_HeightMap | CollisionType_Door;
+        }
         if (actorFilter)
             traceCallback.m_collisionFilterMask &= ~CollisionType_Actor;
 

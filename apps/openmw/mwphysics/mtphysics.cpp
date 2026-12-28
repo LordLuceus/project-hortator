@@ -589,6 +589,36 @@ namespace MWPhysics
         mCollisionWorld->rayTest(rayFromWorld, rayToWorld, resultCallback);
     }
 
+    void PhysicsTaskScheduler::previewWalk(ActorFrameData& probe, float airFactor, const WalkPreview& preview) const
+    {
+        const WorldFrameData world;
+        const auto movement = probe.mMovement;
+        const auto jump = preview.mJump;
+        float slowFallSeconds = preview.mSlowFallSeconds;
+        const float advance = probe.mPosition.z() + jump.mAdvanceHeight;
+        bool rising = jump.mSpeed > 0.f;
+        preview.run([&](std::size_t index) {
+            if (slowFallSeconds <= 0.f)
+                probe.mSlowFall = 1.f;
+            slowFallSeconds -= mDefaultPhysicsDt;
+            // CharacterController scales forward input in midair.
+            if (rising && index == 0)
+                probe.mMovement = osg::Vec3f(0, 0, jump.mSpeed);
+            else if (rising && probe.mPosition.z() < advance)
+                probe.mMovement = {};
+            else
+            {
+                rising = false;
+                probe.mMovement = probe.mIsOnGround ? movement : movement * airFactor;
+            }
+            // The landing check can cast its own rays. Release the collision
+            // lock before returning the sample to the caller.
+            MaybeLock lock(mCollisionWorldMutex, mLockingPolicy);
+            MovementSolver::move(probe, mDefaultPhysicsDt, mCollisionWorld, world);
+            return WalkSample{ probe.mPosition, probe.mIsOnGround, probe.mIsOnSlope };
+        });
+    }
+
     void PhysicsTaskScheduler::convexSweepTest(const btConvexShape* castShape, const btTransform& from,
         const btTransform& to, btCollisionWorld::ConvexResultCallback& resultCallback) const
     {

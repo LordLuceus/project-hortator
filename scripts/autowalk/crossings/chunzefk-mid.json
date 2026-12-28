@@ -1,0 +1,10 @@
+{
+  "cell": "23,-16",
+  "start": [190471.156, -130991.891, 259.427],
+  "target": [191805.34375, -134010.125, 1625.1824951171875],
+  "kind": "door",
+  "record": "door_dwrv_load00",
+  "tolerance": 3,
+  "timeout": 300,
+  "doorExit": false
+}

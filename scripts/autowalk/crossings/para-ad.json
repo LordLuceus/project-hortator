@@ -1,0 +1,10 @@
+{
+  "cell": "Hlorandar",
+  "start": [42904.328125, -381193.0, 37.965877532958984],
+  "target": [40323.85546875, -379717.15625, -2026.121826171875],
+  "kind": "door",
+  "record": "BM_KA_door_dark",
+  "tolerance": 3,
+  "timeout": 300,
+  "doorExit": true
+}

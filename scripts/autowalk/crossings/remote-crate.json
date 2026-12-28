@@ -1,0 +1,9 @@
+{
+  "cell": "Remote Shipwreck, Upper Level",
+  "start": [-26.069053649902344, 195.58660888671875, -159.80465698242188],
+  "target": [286.444091796875, -950.3959350585938, -375.81561279296875],
+  "kind": "object",
+  "record": "crate_01_armor_iron",
+  "tolerance": 3,
+  "timeout": 90
+}

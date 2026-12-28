@@ -1,0 +1,10 @@
+{
+  "cell": "6,-39",
+  "start": [55076.9921875, -314376.84375, 408.75537109375],
+  "target": [55141.89453125, -310554.625, 784.4694213867188],
+  "kind": "door",
+  "record": "ex_velothi_loaddoor_01",
+  "tolerance": 3,
+  "timeout": 120,
+  "doorExit": true
+}

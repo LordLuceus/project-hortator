@@ -1,0 +1,10 @@
+{
+  "cell": "Ahemmusa Camp",
+  "start": [95574.9453125, 135600.484375, 1037.14404296875],
+  "target": [99951.9453125, 139662.453125, -116.4216079711914],
+  "kind": "door",
+  "record": "ex_cave_door_01",
+  "tolerance": 3,
+  "timeout": 120,
+  "doorExit": true
+}

@@ -1,0 +1,9 @@
+{
+  "cell": "Vassamsi Grotto",
+  "start": [-1912.0, 3824.0, -44.430999755859375],
+  "target": [-1252.193359375, 2474.8486328125, -588.3370361328125],
+  "kind": "object",
+  "record": "kollop_03_pearl",
+  "tolerance": 3,
+  "timeout": 55
+}

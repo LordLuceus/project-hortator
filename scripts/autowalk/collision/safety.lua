@@ -4,7 +4,8 @@ local nearby = require('openmw.nearby')
 local util = require('openmw.util')
 local Actor = require('openmw.types').Actor
 local t = 0
-local initialHealth, peak
+local initialHealth, peak, lastHealth
+local spellsDuringLoss = {}
 local airborne, dropped, hurt, wet = false, false, false, false
 local onDeck = false
 local sampleStart
@@ -101,14 +102,31 @@ return {engineHandlers = {onUpdate = function(dt)
             end
         end
     end
+    -- An incoming spell can hurt without a weapon hit. Record temporary
+    -- effects present during a decrease, including buffs. Never subtract
+    -- damage or infer a cause from this observation.
+    if lastHealth and hp < lastHealth then
+        for _, spell in pairs(Actor.activeSpells(self)) do
+            if spell.temporary and not spellsDuringLoss[spell.activeSpellId] then
+                spellsDuringLoss[spell.activeSpellId] = true
+                local caster = spell.caster
+                local source = caster and caster:isValid() and caster.recordId or '?'
+                print('Collision spell during loss', spell.id, source, self.position)
+            end
+        end
+    end
+    lastHealth = hp
     if not hurt and initialHealth - hp > 0.001 then
         print('Collision lost health', initialHealth - hp, self.position)
         hurt = true
     end
-    if not wet and Actor.isSwimming(self) then
+    -- Keep every entry. The player can leave one approved crossing
+    -- and unexpectedly start swimming again on a later land leg.
+    local swimming = Actor.isSwimming(self)
+    if swimming and not wet then
         print('Collision swimming', self.position)
-        wet = true
     end
+    wet = swimming
     local ground = Actor.isOnGround(self)
     if not ground then
         airborne = true
