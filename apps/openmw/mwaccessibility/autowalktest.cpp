@@ -2,9 +2,11 @@
 
 #include <SDL.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <iomanip>
+#include <numbers>
 #include <optional>
 #include <stdexcept>
 #include <string_view>
@@ -14,12 +16,14 @@
 #include <components/serialization/osgyaml.hpp>
 
 #include "../mwbase/environment.hpp"
+#include "../mwbase/inputmanager.hpp"
 #include "../mwbase/luamanager.hpp"
 #include "../mwbase/mechanicsmanager.hpp"
 #include "../mwbase/statemanager.hpp"
 #include "../mwbase/windowmanager.hpp"
 #include "../mwbase/world.hpp"
 #include "../mwgui/mode.hpp"
+#include "../mwinput/actions.hpp"
 #include "../mwmechanics/npcstats.hpp"
 #include "../mwworld/cellstore.hpp"
 #include "../mwworld/class.hpp"
@@ -54,14 +58,17 @@ namespace MWAccessibility
         return value && std::string_view(value) == "1";
     }
 
-    AutoWalkTest::AutoWalkTest(const std::filesystem::path& directory, const std::string& cell)
+    AutoWalkTest::AutoWalkTest(const std::filesystem::path& directory, const std::string& cell, bool replay)
     {
+        if (replay)
+            mStage = Stage::Settling;
         std::ifstream input(directory / "route.json");
         const auto route = YAML::Load(input);
         mStart = route["start"].as<osg::Vec3f>();
         mTarget = route["target"].as<osg::Vec3f>();
         mKind = route["kind"].as<std::string>();
         mDoorExit = route["doorExit"].as<bool>(false);
+        mMeasureReturn = route["measureReturn"].as<bool>(false);
         mRecord = route["record"].as<std::string>("");
         mTimeout = route["timeout"].as<float>(60.f);
         if (route["crossings"])
@@ -73,7 +80,8 @@ namespace MWAccessibility
             || !(mTolerance > 0 && mTolerance <= 8192)
             || (!coordinate && mKind != "door" && mKind != "object" && mKind != "activate" && mKind != "talk"
                 && mKind != "toggle")
-            || (coordinate && !mRecord.empty()) || (mDoorExit && mKind != "door"))
+            || (coordinate && !mRecord.empty()) || (mDoorExit && mKind != "door")
+            || (mMeasureReturn && mKind != "object" && mKind != "door"))
             throw std::runtime_error("Invalid autowalk route");
 
         mTrace.open(directory / "trace.csv");
@@ -87,6 +95,9 @@ namespace MWAccessibility
 
     void AutoWalkTest::finish(const char* result)
     {
+        if (mStage == Stage::ManualReturn && std::string_view(result) != "pass")
+            Log(Debug::Info) << "[a11y] autowalk test manual return seconds=" << mElapsed - mReturnStart
+                             << " minBreath=" << mReturnBreath << " turns=" << mReturnTurns << " reason=" << result;
         mStage = Stage::Finished;
         mResult << result << ' ' << mElapsed << std::endl;
         MWBase::Environment::get().getStateManager()->requestQuit();
@@ -108,9 +119,12 @@ namespace MWAccessibility
         auto& env = MWBase::Environment::get();
         // Lethal damage can end gameplay between two trace samples. Keep
         // the death screen from hiding the outcome until process timeout.
-        if (env.getStateManager()->getState() == MWBase::StateManager::State_Ended)
-            return finish(mStage == Stage::Walking || mStage == Stage::CheckingStop ? "death" : "invalid-start");
-        if (!Scanner::isGameplayActive())
+        const bool ended = env.getStateManager()->getState() == MWBase::StateManager::State_Ended;
+        if (ended && mStage == Stage::ManualReturn)
+            return finish("death-on-return");
+        if (ended && mStage != Stage::Walking && mStage != Stage::CheckingStop && mStage != Stage::ManualFall)
+            return finish("invalid-start");
+        if (!ended && !Scanner::isGameplayActive())
         {
             // A scripted greeting can open a menu mid-journey. Record
             // the interruption without dismissing it or activating a choice.
@@ -127,6 +141,8 @@ namespace MWAccessibility
         mGuiTime = 0.f;
         MWBase::World* world = env.getWorld();
         const MWWorld::Ptr player = world->getPlayerPtr();
+        if (ended && (player.isEmpty() || !player.isInCell()))
+            return finish("death");
         if (player.isEmpty() || !player.isInCell())
             return;
 
@@ -145,6 +161,48 @@ namespace MWAccessibility
         }
 
         const osg::Vec3f pos = player.getRefData().getPosition().asVec3();
+        if (mStage == Stage::ManualReturn)
+        {
+            // The arrival trace is complete. Simulate a separate player
+            // action in open water, with the walker off for the entire ascent.
+            const auto& stats = player.getClass().getNpcStats(player);
+            auto* controls = env.getLuaManager()->getActorControls(player);
+            if (stats.isDead())
+                return finish("death-on-return");
+            if (!controls || walker.isActive() || !walker.arrived())
+                return finish("return-interrupted");
+            const bool submerged = world->isSubmerged(player);
+            controls->mMovement = submerged ? 1.f : 0.f;
+            controls->mChanged = true;
+            mReturnBreath = std::min(mReturnBreath, stats.getTimeToStartDrowning());
+            if (!submerged)
+            {
+                Log(Debug::Info) << "[a11y] autowalk test manual return seconds=" << mElapsed - mReturnStart
+                                 << " minBreath=" << mReturnBreath << " turns=" << mReturnTurns
+                                 << " health=" << stats.getHealth().getCurrent();
+                return finish("pass");
+            }
+            if (mElapsed >= mTimeout)
+                return finish("return-timeout");
+            // A creature can get directly overhead. If the upward stroke
+            // stalls, try an angled stroke in a new direction, like a player.
+            float yaw = player.getRefData().getPosition().rot[2];
+            if (mElapsed >= mNextSample)
+            {
+                mReturnAngled = pos.z() - mReturnHeight < 0.1f * world->getHalfExtents(player).z();
+                if (mReturnAngled)
+                {
+                    ++mReturnTurns;
+                    yaw += std::numbers::pi_v<float> / 2.f;
+                    Log(Debug::Info) << "[a11y] autowalk test angled stroke at " << pos.x() << "," << pos.y() << ","
+                                     << pos.z();
+                }
+                mReturnHeight = pos.z();
+                mNextSample = mElapsed + 0.75f;
+            }
+            world->rotateObject(player, { mReturnAngled ? -0.5f : -1.55f, 0.f, yaw }, MWBase::RotationFlag_none);
+            return;
+        }
         if (mStage == Stage::Opening || mStage == Stage::Closing)
         {
             const auto target = env.getWorldModel()->getPtr(mRef);
@@ -161,6 +219,9 @@ namespace MWAccessibility
             }
             return;
         }
+        const bool ground = world->isOnGround(player);
+        const bool swimming = world->isSwimming(player);
+        const bool submerged = world->isSubmerged(player);
         const auto sample = [&]() {
             if (mStage != Stage::CheckingStop && !walker.isActive()
                 && (walker.unreachable() || walker.stoppedForSafety()))
@@ -168,22 +229,35 @@ namespace MWAccessibility
             const auto& stats = player.getClass().getNpcStats(player);
             const auto* controls = env.getLuaManager()->getActorControls(player);
             mTrace << mElapsed << ',' << pos.x() << ',' << pos.y() << ',' << pos.z() << ',' << walker.isActive() << ','
-                   << walker.arrived() << ',' << world->isOnGround(player) << ',' << world->isSwimming(player) << ','
-                   << world->isSubmerged(player) << ',' << stats.getHealth().getCurrent() << ','
-                   << stats.getFatigue().getCurrent() << ',' << stats.getTimeToStartDrowning() << ','
-                   << (controls && controls->mJump) << ',' << (controls ? controls->mMovement : 0.f) << ','
-                   << (controls ? controls->mSideMovement : 0.f) << ',' << player.getRefData().getPosition().rot[2]
-                   << ',' << (controls && controls->mRun) << ','
+                   << walker.arrived() << ',' << ground << ',' << swimming << ',' << submerged << ','
+                   << stats.getHealth().getCurrent() << ',' << stats.getFatigue().getCurrent() << ','
+                   << stats.getTimeToStartDrowning() << ',' << (controls && controls->mJump) << ','
+                   << (controls ? controls->mMovement : 0.f) << ',' << (controls ? controls->mSideMovement : 0.f) << ','
+                   << player.getRefData().getPosition().rot[2] << ',' << (controls && controls->mRun) << ','
                    << stats.getStance(MWMechanics::CreatureStats::Stance_Run) << ','
                    << (controls ? controls->mYawChange : 0.f) << ',' << walker.decisionAnnounced() << ','
                    << walker.loadingRoute() << std::endl;
         };
-        if (player.getClass().getCreatureStats(player).isDead())
+        if (ended || player.getClass().getCreatureStats(player).isDead())
         {
             if (mStage == Stage::Settling)
                 return finish("invalid-start");
             sample();
             return finish("death");
+        }
+        if (mStage == Stage::ManualFall)
+        {
+            // Releasing the controls after takeoff cannot break a fall.
+            // Observe through impact, including the frame that applies damage.
+            if (walker.isActive() || mElapsed >= mTimeout)
+                return finish("interrupt-failed");
+            sample();
+            if (world->isOnGround(player) || world->isSwimming(player))
+            {
+                mStage = Stage::CheckingStop;
+                mNextSample = mElapsed + 0.25f;
+            }
+            return;
         }
         if (mStage == Stage::CheckingStop)
         {
@@ -221,6 +295,11 @@ namespace MWAccessibility
             for (const auto& follower : env.getMechanicsManager()->getActorsFollowing(player))
                 Log(Debug::Info) << "[a11y] autowalk test follower " << follower.getCellRef().getRefId().toString();
 
+            const auto direct = [&] {
+                ++mChoice;
+                return scanner.handleKey(SDL_SCANCODE_RETURN, KMOD_SHIFT | KMOD_ALT) && walker.awaitingCrossing();
+            };
+            const bool requestDirect = !mCrossings.empty() && mCrossings.front() == "direct";
             if (const auto kind = waypointKind(mKind))
             {
                 // Map notes store only XY. A road leg aims at the terrain
@@ -243,7 +322,7 @@ namespace MWAccessibility
                     list.mIndex = 0;
                     list.mDirty = false;
                 }
-                if (!walker.start(mTarget, "Test waypoint", *kind))
+                if (!(requestDirect ? direct() : walker.start(mTarget, "Test waypoint", *kind)))
                 {
                     sample();
                     return finish(walker.unreachable() ? "unreachable" : "start-failed");
@@ -318,7 +397,7 @@ namespace MWAccessibility
                     list.mIndex = 0;
                     list.mDirty = false;
                 }
-                if (!walker.start(target))
+                if (!(requestDirect ? direct() : walker.start(target)))
                 {
                     sample();
                     return finish(walker.unreachable() ? "unreachable" : "start-failed");
@@ -331,17 +410,20 @@ namespace MWAccessibility
         if ((pos - mStart).length2() > 1.f)
             mMoved = true;
         const bool jumping = controls && controls->mJump;
-        const bool ground = world->isOnGround(player);
         // A one-frame change of stance or heading after the jump input
         // can alter the landing. Record each frame through the runout.
         if (jumping)
             mTraceJumpUntil = mElapsed + 2.f;
+        // At a shallow bank the player can swim for just one frame
+        // without ever losing ground contact. Record both transitions.
         if (mElapsed >= mNextSample || mElapsed < mTraceJumpUntil || !walker.isActive() || mElapsed >= mTimeout
-            || ground != mGround)
+            || ground != mGround || swimming != mSwimming || submerged != mSubmerged)
         {
             sample();
             mNextSample = mElapsed + (ground ? 0.1f : 0.025f);
             mGround = ground;
+            mSwimming = swimming;
+            mSubmerged = submerged;
         }
         if (mElapsed >= mTimeout)
             return finish("timeout");
@@ -386,6 +468,23 @@ namespace MWAccessibility
         mMapPausePending = false;
         if (!walker.awaitingDecision() && time->getPausedTags().contains(sRoutePauseTag))
             return finish("stale-route-pause");
+        if (mChoice < mCrossings.size() && mCrossings[mChoice] == "interrupt" && walker.mCrossing
+            && walker.mCrossing->mCommitted)
+        {
+            const bool falling = walker.mCrossing->mPlan.mDrop > 0.f && !ground
+                && player.getClass().getCreatureStats(player).getFallHeight() > 2 * world->getHalfExtents(player).z();
+            if (!falling && !(walker.mCrossing->mDiving && world->isSubmerged(player)))
+                return;
+            const auto key = env.getInputManager()->getActionKeyBinding(MWInput::A_MoveForward);
+            scanner.handleKey(key, 0);
+            if (walker.isActive() || time->getPausedTags().contains(sCrossingPauseTag))
+                return finish("interrupt-failed");
+            sample();
+            if (!falling)
+                return finish("cancelled");
+            mStage = Stage::ManualFall;
+            return;
+        }
         // Open the real accessible HUD long enough to exceed the crossing
         // stall timeout. Both the walk and the pause must survive navigation.
         if (mChoice < mCrossings.size() && mCrossings[mChoice] == "hud" && walker.isActive()
@@ -429,16 +528,16 @@ namespace MWAccessibility
             if (mChoice >= mCrossings.size())
                 return finish("confirmation-required");
             const auto& choice = mCrossings[mChoice++];
-            if (choice == "confirm" || choice == "delay")
+            if (choice == "confirm" || choice == "delay" || choice == "long-delay")
             {
                 if (!scanner.handleKey(SDL_SCANCODE_RETURN, KMOD_SHIFT))
                     return finish("confirm-failed");
-                if (choice == "delay")
+                if (choice != "confirm")
                 {
                     if (!walker.mCrossing || !walker.mCrossing->mConfirmed || walker.mCrossing->mCommitted)
                         return finish("delay-failed");
                     // Simulate a hold on the dry approach with the spell clock running.
-                    walker.mCrossing->mTestDelay = 10.f;
+                    walker.mCrossing->mTestDelay = choice == "long-delay" ? 25.f : 10.f;
                 }
             }
             else if (choice == "advance")
@@ -471,13 +570,21 @@ namespace MWAccessibility
                 scanner.handleKey(SDL_SCANCODE_RETURN, KMOD_SHIFT);
                 return finish(walker.isActive() ? "move-failed" : "cancelled");
             }
-            else if (choice == "cancel")
+            else if (choice == "cancel" || choice == "walk-around")
             {
+                const bool walkAround = choice == "walk-around";
+                if (walkAround && (!walker.mCrossing || !walker.mCrossing->mPlan.mWalkAround))
+                    return finish("no-alternative");
                 if (!scanner.handleKey(SDL_SCANCODE_ESCAPE, 0) || walker.isActive()
                     || time->getPausedTags().contains(pauseTag))
                     return finish("cancel-failed");
                 sample();
-                return finish("cancelled");
+                if (!walkAround)
+                    return finish("cancelled");
+                // Follow the spoken instructions with a fresh walking request.
+                if (!scanner.handleKey(SDL_SCANCODE_RETURN, KMOD_SHIFT) || !walker.isActive())
+                    return finish("walk-around-failed");
+                Log(Debug::Info) << "[a11y] autowalk test requested walking alternative";
             }
             else
                 return finish("invalid-choice");
@@ -524,6 +631,16 @@ namespace MWAccessibility
             mStage = Stage::WaitingForDialogue;
             return;
         }
-        finish(!target.isEmpty() && Scanner::isWithinActivationReach(target) ? "pass" : "out-of-reach");
+        if (target.isEmpty() || !Scanner::isWithinActivationReach(target))
+            return finish("out-of-reach");
+        if (!mMeasureReturn)
+            return finish("pass");
+        if (!world->isSubmerged(player) || !controls || controls->mMovement != 0.f || controls->mSideMovement != 0.f)
+            return finish("no-underwater-stop");
+        mReturnStart = mElapsed;
+        mNextSample = mElapsed + 0.75f;
+        mReturnHeight = pos.z();
+        mReturnBreath = player.getClass().getNpcStats(player).getTimeToStartDrowning();
+        mStage = Stage::ManualReturn;
     }
 }

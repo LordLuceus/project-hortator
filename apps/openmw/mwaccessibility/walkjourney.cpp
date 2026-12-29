@@ -26,7 +26,6 @@ namespace MWAccessibility
             JourneyStep mStep;
             std::size_t mParent;
             float mDistance;
-            float mDamage;
             float mCost;
             bool mReached = false;
         };
@@ -424,7 +423,7 @@ namespace MWAccessibility
         std::deque<Node> nodes;
         std::map<Key, float> best;
         std::optional<std::size_t> finish;
-        nodes.push_back({ { start, swimming, {} }, 0, 0.f, 0.f, 0.f });
+        nodes.push_back({ { start, swimming, {} }, 0, 0.f, 0.f });
         open[swimming].emplace(0.f, 0);
         // A tight turn at the start can be smaller than a search cell.
         // On a second pass keep short steps local to the original surface.
@@ -445,7 +444,7 @@ namespace MWAccessibility
         // Cheap dead ends (especially open water below a ledge) can use up
         // the search before even one costly transition gets a turn. Reserve
         // half the mixed search for the way onwards from a costly landing.
-        // Keep full costs for dominance, accumulated damage and all checks.
+        // Keep full costs, including accumulated damage, for dominance.
         const unsigned reserve = dry ? 0 : budget / 2;
         bool progress = false;
         const auto priority = [&](const Node& node) {
@@ -519,8 +518,7 @@ namespace MWAccessibility
             }
             else if (!guided && !retain && !improved)
                 return parent;
-            nodes.push_back(
-                { std::move(step), parent, current.mDistance + length, current.mDamage + damage, cost, reached });
+            nodes.push_back({ std::move(step), parent, current.mDistance + length, cost, reached });
             if (improved)
                 finish = nodes.size() - 1;
             if (better || improved)
@@ -603,7 +601,7 @@ namespace MWAccessibility
                     {
                         const bool obstructed = land.step(last, point, false).has_value();
                         delta.normalize();
-                        auto launch = graph.mLaunch(from, last, delta, current.mDistance, current.mDamage, obstructed);
+                        auto launch = graph.mLaunch(from, last, delta, current.mDistance, obstructed);
                         if (launch)
                         {
                             const auto end = launch->mPath.front();
@@ -620,7 +618,7 @@ namespace MWAccessibility
                     if (!guided && !dry && !wet && graph.mField)
                     {
                         delta.normalize();
-                        if (auto field = graph.mField(from, *next, delta, current.mDamage))
+                        if (auto field = graph.mField(from, *next, delta))
                         {
                             const auto end = field->mPath.back();
                             visit(index, { end, false, std::move(field) }, false);
@@ -1316,8 +1314,7 @@ namespace MWAccessibility
         const auto& points = plan.mApproach;
         const auto& effects = plan.mEffects;
         if (crossing.mCommitted || points.empty() || !plan.mTerrain.empty() || plan.mSill > 0.f || plan.mGap > 0.f
-            || effects.mSlowFall.active() || effects.mJump.active() || effects.mWaterWalking.active()
-            || effects.mWaterBreathing.active() || effects.mLevitate.active())
+            || effects.mWaterWalking.active() || effects.mLevitate.active())
             return {};
         const float radius = std::max(surface.mHalf.x(), surface.mHalf.y());
         // A long approach can have several tight turns. Another detour
@@ -1449,7 +1446,7 @@ namespace MWAccessibility
         const auto& plan = crossing.mPlan;
         if (!crossing.mCommitted || crossing.mAdjustedBank || plan.mWater <= 0.f || plan.mPath.empty()
             || plan.mDepth > 0.f || plan.mDrop > 0.f || plan.mEffects.mWaterWalking.active()
-            || plan.mEffects.hasTimedEffect() || surface.mDeepWater(pos))
+            || plan.mEffects.mLevitate.active() || surface.mDeepWater(pos))
             return {};
         const auto& bank = plan.mPath.back();
         const float remaining = remainingWalkDistance(pos, plan.mPath);
@@ -1506,7 +1503,7 @@ namespace MWAccessibility
         return around;
     }
 
-    void firstLeg(const Journey& journey, CrossingPlan& plan)
+    std::span<const JourneyStep> firstLeg(const Journey& journey, CrossingPlan& plan)
     {
         auto previous = plan.mStart;
         bool wet = plan.mResume;
@@ -1537,6 +1534,7 @@ namespace MWAccessibility
                     plan.mSpan = crossing->mSpan;
                     plan.mDamage = crossing->mDamage;
                     plan.mTerrain = crossing->mTerrain;
+                    plan.mUnknownRate = crossing->mUnknownRate;
                     plan.mTerrainObjects = crossing->mTerrainObjects;
                 }
                 if (!step.mSwimming)
@@ -1555,23 +1553,26 @@ namespace MWAccessibility
             previous = step.mPoint;
             wet = step.mSwimming;
         }
+        const auto onward = std::span(journey).subspan(next);
         if ((plan.mDrop <= 0.f && plan.mWater <= 0.f) || plan.mResume)
-            return;
-        if (plan.mDescentAim && plan.mFurther.mCount && journey.back().mSwimming)
+            return onward;
+        if (plan.mDrop > 0.f && plan.mWater <= 0.f)
         {
-            // The search can find a shorter way into the water from
-            // an intermediate terrace. Describe the selected route.
-            plan.mFurther.mCount = 0;
-            for (auto i = next; i < journey.size(); ++i)
-                if (journey[i].mCrossing && journey[i].mCrossing->mDrop > 0.f)
+            // Count only the later drops on the selected route, including
+            // graph launches that weren't part of a precomputed chain.
+            plan.mFurther = {};
+            for (const auto& step : onward)
+            {
+                if (const auto& later = step.mCrossing; later && later->mDrop > 0.f)
+                {
                     ++plan.mFurther.mCount;
-            plan.mDropsToWater = plan.mFurther.mCount > 0;
-            if (!plan.mFurther.mCount)
-                plan.mFurther.mDamage = 0.f;
+                    plan.mFurther.mDamage += later->mDamage;
+                    plan.mDropsToWater |= later->mWater > 0.f;
+                }
+            }
         }
-        for (; next < journey.size(); ++next)
+        for (const auto& step : onward)
         {
-            const auto& step = journey[next];
             if (step.mSwimming || step.mCrossing)
             {
                 plan.mOnwardGuide.clear();
@@ -1579,5 +1580,32 @@ namespace MWAccessibility
             }
             plan.mOnwardGuide.push_back(step.mPoint);
         }
+        return onward;
+    }
+
+    float onwardSeconds(std::span<const JourneyStep> steps, osg::Vec3f from, float walking, float swimming)
+    {
+        float seconds = 0.f;
+        const auto add = [&](const osg::Vec3f& next, float speed) {
+            seconds += (next - from).length() / speed;
+            from = next;
+        };
+        bool wet = false;
+        for (const auto& step : steps)
+        {
+            // Search costs can already include the trip to a later lip.
+            // Count each segment just once, using the requested stance.
+            if (const auto& crossing = step.mCrossing)
+            {
+                for (const auto& point : crossing->mApproach)
+                    add(point, walking);
+                for (const auto& point : crossing->mPath)
+                    add(point, walking);
+            }
+            else
+                add(step.mPoint, wet || step.mSwimming ? swimming : walking);
+            wet = step.mSwimming;
+        }
+        return seconds;
     }
 }

@@ -70,6 +70,7 @@
 #include "mwaccessibility/autowalktest.hpp"
 #include "mwaccessibility/scanner.hpp"
 #include "mwaccessibility/scenecapture.hpp"
+#include "mwaccessibility/walkcrossing.hpp"
 #include "mwinput/inputmanagerimp.hpp"
 
 #include "mwgui/windowmanagerimp.hpp"
@@ -439,6 +440,13 @@ bool OMW::Engine::frame(unsigned frameNumber, float frametime)
         // must not be collected from this point on.
         mLuaWorker->finishGc();
 
+        // The timer latches a pause for the whole frame. Input may
+        // release its tag before the scripts run, even though movement
+        // and physics cannot resume until the next frame.
+        const auto& pauseTags = mWorld->getTimeManager()->getPausedTags();
+        const bool walkPaused = pauseTags.contains(MWAccessibility::sCrossingPauseTag)
+            || pauseTags.contains(MWAccessibility::sRoutePauseTag);
+
         // update input
         {
             ScopedProfile<UserStatsType::Input> profile(statsEpoch, frameNumber, frameStats);
@@ -496,7 +504,10 @@ bool OMW::Engine::frame(unsigned frameNumber, float frametime)
 
             if (mStateManager->getState() != MWBase::StateManager::State_NoGame)
             {
-                if (!mWindowManager->containsMode(MWGui::GM_MainMenu) || !paused)
+                // MWScript normally runs under a pause for menus and dialogue.
+                // Hold it during an auto-walk pause so HurtStandingActor
+                // cannot keep damaging the player while they listen.
+                if (!paused || (!walkPaused && !mWindowManager->containsMode(MWGui::GM_MainMenu)))
                 {
                     if (mWorld->getScriptsEnabled())
                     {
@@ -1268,12 +1279,16 @@ void OMW::Engine::go()
     if (stats.is_open())
         Resource::collectStatistics(*mViewer);
 
-    // Route tests may reposition the player. Never run one in a saved game.
+    // Only the harness's private replay copy may replace a fresh start.
+    // Replay checks the saved position without moving the player.
     if (MWAccessibility::AutoWalkTest::requested())
     {
-        if (!mSkipMenu || mNewGame || mCellName.empty() || !mSaveGameFile.empty() || !mStartupScript.empty())
-            throw std::runtime_error("Autowalk tests require a fresh --skip-menu --start session");
-        mAutoWalkTest = std::make_unique<MWAccessibility::AutoWalkTest>(mCfgMgr.getUserDataPath(), mCellName);
+        const auto directory = mCfgMgr.getUserDataPath();
+        const bool replay = !mSaveGameFile.empty();
+        if (!mSkipMenu || mNewGame || mCellName.empty() || !mStartupScript.empty()
+            || (replay && mSaveGameFile != directory / "replay.omwsave"))
+            throw std::runtime_error("Autowalk tests require --skip-menu --start and a fresh game or replay copy");
+        mAutoWalkTest = std::make_unique<MWAccessibility::AutoWalkTest>(directory, mCellName, replay);
     }
 
     // Start the game

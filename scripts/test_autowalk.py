@@ -6,6 +6,7 @@ import json
 import math
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 
@@ -23,7 +24,8 @@ def read_route(path):
     required = {"cell", "start", "kind", "target"}
     if not isinstance(route, dict) or not required <= route.keys():
         raise ValueError(f"{path}: expected cell, start, kind and target")
-    extra = route.keys() - required - {"timeout", "record", "tolerance", "expect", "crossings", "doorExit"}
+    optional = {"timeout", "record", "tolerance", "expect", "crossings", "doorExit", "measureReturn"}
+    extra = route.keys() - required - optional
     if extra:
         raise ValueError(f"{path}: unknown fields {sorted(extra)}")
     if not isinstance(route["cell"], str) or not route["cell"].strip() or "\0" in route["cell"]:
@@ -32,12 +34,16 @@ def read_route(path):
         raise ValueError(f"{path}: kind must be door, object, point, nearby, map, road, activate, talk or toggle")
     if "doorExit" in route and (type(route["doorExit"]) is not bool or route["kind"] != "door"):
         raise ValueError(f"{path}: doorExit must be a boolean on a door route")
+    if "measureReturn" in route and (type(route["measureReturn"]) is not bool
+                                     or route["kind"] not in ("object", "door")):
+        raise ValueError(f"{path}: measureReturn must be a boolean on an object or door route")
     choices = route.get("crossings", [])
-    actions = ("delay", "confirm", "cancel", "move", "repeat", "reselect", "advance", "hud", "map-hud", "map-cancel")
+    actions = ("delay", "confirm", "cancel", "move", "repeat", "reselect", "advance", "hud", "map-hud", "map-cancel",
+               "interrupt", "direct", "long-delay", "walk-around")
     if not isinstance(choices, list) or any(c not in actions for c in choices):
         raise ValueError(f"{path}: expected a list of crossing actions ({', '.join(actions)})")
     outcomes = ("pass", "blocked", "out-of-reach") if route["kind"] == "activate" else (
-        "pass", "unreachable", "safe-stop", "confirmation-required", "cancelled")
+        "pass", "unreachable", "safe-stop", "confirmation-required", "cancelled", "death", "stopped")
     if route["kind"] == "object":
         outcomes += ("in-place",)
     if route.get("expect", "pass") not in outcomes:
@@ -79,7 +85,7 @@ def prompt_change(rows):
     return ""
 
 
-def run_route(engine, profile, route, visible, *, config="", settings="", fps_limit=60):
+def run_route(engine, profile, route, visible, *, config="", settings="", fps_limit=60, replay=None):
     profile.mkdir()
     (profile / "route.json").write_text(json.dumps(route, indent=2), encoding="utf-8")
     (profile / "openmw.cfg").write_text(config, encoding="utf-8")
@@ -89,6 +95,10 @@ def run_route(engine, profile, route, visible, *, config="", settings="", fps_li
     )
     command = [engine, "--config", profile, "--user-data", profile, "--no-sound", "--no-grab",
                "--skip-menu", f'--start={route["cell"]}']
+    if replay:
+        copy = profile / "replay.omwsave"
+        shutil.copyfile(replay, copy)
+        command.extend(["--load-savegame", copy])
     startup = None
     if os.name == "nt" and not visible:
         startup = subprocess.STARTUPINFO()
@@ -126,8 +136,11 @@ def main():
     parser.add_argument("--output", type=Path, default=ROOT / "build-autowalk")
     parser.add_argument("--visible", action="store_true", help="show the game window on Windows")
     parser.add_argument("--repeat", type=int, default=1)
+    parser.add_argument("--replay", type=Path, help="start at the saved position in an isolated copy of this save")
     args = parser.parse_args()
     engine = args.engine.resolve()
+    if args.replay and (not args.replay.is_file() or args.replay.suffix.lower() != ".omwsave"):
+        parser.error("--replay requires an existing .omwsave file")
     if not engine.is_file() or args.repeat < 1:
         parser.error("supply an existing --engine and a positive --repeat count")
     try:
@@ -142,7 +155,7 @@ def main():
     for path, route in routes:
         for attempt in range(1, args.repeat + 1):
             profile = root / f"{len(results) + 1:03}-{path.stem}"
-            status, seconds, code = run_route(engine, profile, route, args.visible)
+            status, seconds, code = run_route(engine, profile, route, args.visible, replay=args.replay)
             expected = route.get("expect", "pass")
             results.append(dict(route=str(path), attempt=attempt, profile=profile.name,
                                 status=status, expected=expected, seconds=seconds, engine_exit=code))

@@ -2301,14 +2301,16 @@ namespace MWMechanics
                         // inflict fall damages
                         if (!godmode)
                         {
-                            DynamicStat<float> health = cls.getCreatureStats(mPtr).getHealth();
-                            float realHealthLost = healthLost * (1.0f - 0.25f * fatigueTerm);
-                            health.setCurrent(health.getCurrent() - realHealthLost);
-                            cls.getCreatureStats(mPtr).setHealth(health);
+                            auto& landingStats = cls.getCreatureStats(mPtr);
+                            DynamicStat<float> health = landingStats.getHealth();
+                            const float before = health.getCurrent();
+                            health.setCurrent(before - healthLost * (1.0f - 0.25f * fatigueTerm));
+                            landingStats.setHealth(health);
                             sndMgr->playSound3D(mPtr, ESM::RefId::stringRefId("Health Damage"), 1.0f, 1.0f);
                             if (isPlayer)
                             {
-                                MWAccessibility::Scanner::instance().autoWalker().accountCrossingDamage(realHealthLost);
+                                MWAccessibility::Scanner::instance().autoWalker().accountCrossingDamage(
+                                    before - landingStats.getHealth().getCurrent());
                                 MWBase::Environment::get().getWindowManager()->activateHitOverlay();
                             }
                         }

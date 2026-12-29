@@ -1035,8 +1035,12 @@ namespace MWMechanics
                 static const float fSuffocationDamage
                     = world->getStore().get<ESM::GameSetting>().find("fSuffocationDamage")->mValue.getFloat();
                 DynamicStat<float> health = stats.getHealth();
+                const float before = health.getCurrent();
                 health.setCurrent(health.getCurrent() - fSuffocationDamage * duration);
                 stats.setHealth(health);
+                if (isPlayer)
+                    MWAccessibility::Scanner::instance().autoWalker().accountDrowningDamage(
+                        before - stats.getHealth().getCurrent());
 
                 // Play a drowning sound
                 MWBase::SoundManager* sndmgr = MWBase::Environment::get().getSoundManager();

@@ -99,8 +99,9 @@ a category rather than assuming it is missing.
 | --- | --- |
 | **Enter** | Face the target |
 | **Shift + Enter** | Auto-walk to the target. On a road or foyada route, join and follow the selected destination route (experimental) |
-| **Shift + Enter** again | Accept the crossing you just heard about. Each crossing needs a separate keypress |
-| **Home** during a crossing warning | Hear the approach and risks for this crossing. Press again to repeat. The game stays paused while you decide |
+| **Alt + Shift + Enter** | Ask for one nearby drop, jump across a gap or walk over damaging ground toward your target. Auto-walk can stop in water or on damaging ground. Release Alt before confirming |
+| **Shift + Enter** again | Accept the crossing you just heard about, even if it may kill you. Each crossing needs a separate keypress. After a dive, surface yourself |
+| **Home** during a crossing warning | Hear the approach, health, risks and spell durations. For a dive, hear estimated times and available air. Press again to repeat. The game stays paused while you decide |
 | **Escape** during a crossing warning or a pause to load the map | Cancel auto-walk and stay where you are |
 | **Home** when a detour pauses after an attack | Hear your health, destination and remaining distance |
 | **Escape** or **Shift + Enter** at that pause | Escape stops the walk. Shift + Enter continues without another combat pause on this walk |

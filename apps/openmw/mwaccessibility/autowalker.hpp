@@ -44,12 +44,13 @@ namespace MWAccessibility
 
         /// Begin walking toward \p target. Returns false on route failure.
         /// An object already in reach can set arrived() immediately.
-        bool start(const MWWorld::Ptr& target);
+        bool start(const MWWorld::Ptr& target, bool direct = false);
 
         /// Begin walking toward a coordinate. The caller specifies whether
         /// height is known, the destination is a road tile or the precise
         /// position must be reached. Object targets use the overload above.
-        bool start(const osg::Vec3f& target, const std::string& name, WaypointKind kind = WaypointKind::Nearby);
+        bool start(const osg::Vec3f& target, const std::string& name, WaypointKind kind = WaypointKind::Nearby,
+            bool direct = false);
 
         /// Stops auto-walk and zeroes the player's forward-movement
         /// setting. Safe to call when not active.
@@ -67,6 +68,7 @@ namespace MWAccessibility
         void repeatCrossing();
         /// Report actual player health loss from a landing or scripted terrain.
         void accountCrossingDamage(float amount, const MWWorld::ConstPtr& terrain = {});
+        void accountDrowningDamage(float amount);
         bool targets(const MWWorld::Ptr& target) const { return mHasPtrTarget && mTarget == target; }
         bool targets(const osg::Vec3f& point, WaypointKind kind) const
         {
@@ -100,12 +102,7 @@ namespace MWAccessibility
                     || mBlockage.mType == WalkBlockage::Type::RepeatedStall
                     || mBlockage.mType == WalkBlockage::Type::StepJump || mBlockage.mType == WalkBlockage::Type::Shore
                     || mBlockage.mType == WalkBlockage::Type::Hazard || mBlockage.mType == WalkBlockage::Type::Changed
-                    || mBlockage.mType == WalkBlockage::Type::ApproachHit || mStoppedOnCrossing
-                    || (!mUnreachable
-                        && (mBlockage.mType == WalkBlockage::Type::Breath
-                            || mBlockage.mType == WalkBlockage::Type::Fatigue
-                            || mBlockage.mType == WalkBlockage::Type::LethalDrop
-                            || mBlockage.mType == WalkBlockage::Type::UnsafeTerrain)));
+                    || mStoppedOnCrossing || (!mUnreachable && mBlockage.mType == WalkBlockage::Type::UnsafeTerrain));
         }
         std::string routeFailure(const std::string& name) const;
 
@@ -127,6 +124,7 @@ namespace MWAccessibility
         };
 
         bool rebuildPath(bool initial = false, const CrossingPlan* offered = nullptr);
+        bool requestCrossing();
         bool buildRoute(bool initial, const CrossingPlan* offered);
         WalkTrace mTrace;
         void updateMovement(float dt);
@@ -334,7 +332,7 @@ namespace MWAccessibility
         bool mStartedSwimming = false;
         ShoreTileWait mShoreWait;
         std::optional<osg::Vec3f> mShore;
-        std::optional<osg::Vec3f> mWaterRecheck;
+        std::optional<osg::Vec3f> mHazardRecheck;
         float mBestShoreDistance = 0.f;
         float mSwimTime = 0.f;
         float mSwimStall = 0.f;

@@ -294,6 +294,7 @@ rather than assuming a category has gone missing.
 | --- | --- |
 | **Enter** | Face the target (turn to look directly at it) |
 | **Shift + Enter** | Auto-walk to the target. At a crossing warning, press again to accept, Home for details or Escape to cancel |
+| **Alt + Shift + Enter** | Ask for one nearby drop, jump across a gap or walk over damaging ground toward the selected target. Listen for where you'll stop |
 | **Ctrl + Enter** | Toggle the audio beacon on the target |
 | **Ctrl + Shift + Enter** | Teleport to the target — a last resort for somewhere auto-walk genuinely can't reach. Warns before it acts, and is unavailable during character creation (see **When auto-walk can't get there** below) |
 | **Space** | Activate the target (open, take, talk, etc.) — falls back to normal Activate if nothing is selected |
@@ -554,32 +555,42 @@ underwater target for a swim.
 
 ### When auto-walk offers a crossing
 
-Auto-walk looks for a way to walk there first. It can also plan a trip
-that crosses a gap, descends to a beach and swims to another bank. It
-checks whether you can continue from each landing. A trip can include
-several crossings, including a stretch of damaging ground before or
-after a drop. You can stop on the safe ground between them.
+**Shift + Enter** looks for a walking route first. If you need to
+cross a gap, descend a ledge, swim or cross damaging ground, the game
+can pause and tell you what to expect. **You can accept even when
+auto-walk expects you to die.** A first warning can include the combined
+cost of several falls or the risk of a later dive.
 
-A route down can involve several ledges or a final drop into deep water.
-The first warning can tell you about a jump, a later drop into water or
-the likely health cost of another fall. Press **Home** for details before
-you commit. You might be unable to climb back up. If a later dive would
-leave too little air to surface, auto-walk can warn you before you descend.
+- Press **Home** for distances, your health, likely damage, spell
+  durations and what could go wrong. Press it again to repeat. The
+  game stays paused and your spells keep their remaining time.
+- Press **Shift + Enter** again to accept this crossing. Holding the
+  keys down won't confirm it. Each later crossing needs a new decision.
+- Press **Escape** to cancel and stay where you are. You can prepare a
+  spell, take a different route or turn back.
 
-The game pauses for a short warning before each crossing. Press **Home**
-to hear the approach, risks and spell durations for that crossing. Press
-**Home** again to repeat the details. The game stays paused while you
-decide, so your spells keep their remaining time.
+**Alt + Shift + Enter** asks for one nearby drop, jump across a gap
+or walk over damaging ground toward your target. You can ask even
+when a walk around it is possible. Use **Left Alt** if your right
+Alt key also sends Ctrl. Release Alt before pressing **Shift + Enter**
+to confirm. To try the walking route, cancel and press **Shift + Enter**.
 
-Press **Shift + Enter** again to accept this crossing, or **Escape** to
-cancel. Holding the keys down won't confirm. You can cancel, prepare a
-spell or try another approach. When you accept a drop, auto-walk
-checks the same edge and where you can walk after landing. If the
-risk or the route has changed, it can stop before you move.
+If you hear “This crossing only” or “This jump only,” auto-walk stops
+after the crossing. If Water Walking ends during a one-way drop,
+auto-walk still stops at the water landing, even if you have to
+confirm the swim again.
+You may be unable to reach the target or get back up. Listen for where
+you'll stop. In water, you must find your own way ashore. On damaging
+ground, you may keep losing health until you move clear. You can also
+hear this offer on an ordinary walk if auto-walk can verify a jump
+across a gap or a drop toward a lower target but finds no way onward.
 
-If you're already in combat when the game pauses at a crossing,
-you'll hear how much health you have left. A new hit on the way
-to the crossing cancels it.
+Auto-walk still needs room to move. A wall, an obstructed dive or a
+landing it can't verify can block the attempt. During an accepted
+crossing, a movement key gives you control. Stopping auto-walk won't
+stop a fall. The game applies damage, drowning and death as usual.
+Auto-walk still tries to catch accidental falls and surface if you
+slip into water on the approach.
 
 ### Detours and stops
 
@@ -647,8 +658,7 @@ the swim or had reached the dive.
 A way through may still exist. When every blocked step failed the same
 check, you may hear that there was too little room, too steep a slope or
 no firm ground for the next step. You may also hear a specific reason,
-such as a locked door, too little breath to surface again or a Levitation
-spell that may end too soon.
+such as a locked door or an underwater opening too small to swim through.
 
 On a steep hillside, auto-walk checks the ground beside a possible
 path. It can take a wider turn when both sides slope too steeply
@@ -664,7 +674,10 @@ within the same crossing or walk to the exit. If you get stuck wading
 up the bank, it can try a short walk around the obstruction to the
 same exit. It can also check a longer swim around an obstruction on
 the way to a bank or a dive. If a swimmer blocks your path, auto-walk
-can steer around them and rejoin the same swim.
+can steer around them. If something blocks the first turn, it can
+try the other side once. If a swimmer changes direction, auto-walk
+can look for a shorter way back to your route. It keeps the original
+dive point.
 
 You may swim or wade under a low bridge or pier. When wading,
 auto-walk checks headroom from the bottom. With Water Walking,
@@ -692,13 +705,20 @@ during the next warning to stay there.
 A heavy pack can limit how high you can jump. Auto-walk may walk up to
 a low wall to save fatigue for the jump. Slowfall doesn't help you jump
 higher. On a hillside, auto-walk looks for footing partway down and
-estimates the damage from both drops. If the estimated damage would
-kill you, auto-walk stops and explains the risk.
+estimates the damage from both drops. You can accept even when the
+estimate exceeds your health.
 
 Slowfall needs to last through the descent, including the time it takes
 to reach the edge. If it may wear off too soon, the warning includes
-possible damage without it. Once you accept that risk, auto-walk can
-continue when the spell runs out after you start moving.
+possible damage without it. On a route with several drops, you may
+have time for the first landing and run out before the next. If a
+delay puts a later landing at risk, you can still cancel at the first
+edge. Once you accept a warning about a spell wearing off, auto-walk
+can continue when the spell runs out. Jump can
+reduce the damage if it's still active at impact. Auto-walk also checks
+that you can clear a lip or gap when you reach it. If the landing has
+changed, you may hear a new warning. You can still accept a jump
+onto damaging ground or press **Escape** to stay at the edge.
 
 **You can still take damage.** The fall estimate is approximate, and
 contact with dangerous ground can hurt you. Auto-walk checks again when
@@ -712,37 +732,50 @@ stops and tells you which check failed.
 Before leaving safe ground, auto-walk checks how much spell time you
 need from where you actually are. A delay or detour can leave too
 little time to land or finish a swim. If the risk increases, auto-walk
-stops. If it offers a revised crossing, press **Home** for details,
+can pause for another decision. Press **Home** for the revised details,
 **Shift + Enter** to accept it or **Escape** to cancel.
 
-For damaging ground, both warnings give the estimated health cost and
-your current health. The estimate assumes a steady walk. Getting stuck
-on the surface can cost more.
+For damaging ground, the warning gives your current health and the
+estimated cost at walking speed. Running may reduce your exposure.
+Getting stuck can cost more. If the damage rate is unknown, auto-walk
+warns you that you could die. If two hazards touch with no room to
+stop, you'll hear both names before you decide. If there's room to
+stop between them, you get a separate choice for each. Auto-walk checks
+again before you step onto the field. You can get a new warning if a
+script changes the ground, moves a hazard over your stopping point or
+increases the distance across damaging ground while leaving the exit clear.
+
+If you're already standing on damaging ground, the warning says
+so. The pause holds the damage while you listen. Damage can resume
+as soon as you confirm or cancel. Move clear once you take control.
 
 If more of the map loads while you listen, auto-walk can recheck the
 original route into the water, the swim and the walk from the landing.
 Your choice still covers only the crossing you heard. If the approach,
-the crossing itself or the estimated risk changes, auto-walk stops
-and tells you what changed. If a safe walk from your starting point
-becomes available, auto-walk tells you. Start it again to take that route.
+the landing or the channel is blocked, auto-walk stops and tells you
+what changed. If a walking route opens while you listen, auto-walk
+can offer both options. Press **Shift + Enter** to take the crossing,
+or **Escape** and then **Shift + Enter** to try the walk around it.
 
 If you get stuck on the walk to a crossing, auto-walk can try a short
 detour over dry ground. It can try again at a later bend once you've
 made progress. It keeps the same crossing and checks the
-takeoff again. If you take damage in combat on the approach, auto-walk
-stops so you can respond. Once you enter the crossing, it keeps following
+takeoff again. A new attack on the approach can prompt another
+decision. Once you enter the crossing, it keeps following
 the plan during combat. You can still stop it manually. The health estimate
-covers falls and damaging ground. It can't predict attacks. Slaughterfish
+covers falls, damaging ground and drowning. It can't predict attacks. Slaughterfish
 can still kill you during a long swim.
 
 Auto-walk can slow down to save fatigue as you approach water or swim
-at the surface. It leaves your Always Run setting unchanged. If you get
-too tired to continue, auto-walk stops.
+at the surface. It leaves your Always Run setting unchanged. You can
+accept while exhausted. If you collapse while swimming, you can
+drown even at the surface.
 
 Approval ends at the far side. Auto-walk checks the rest of the trip
 from where you landed. A second hazard needs a new decision.
-On the water, a change such as casting Water Walking or having it wear
-off can prompt you again for the remaining crossing. If a low bridge
+On the water, a new effect such as casting Water Walking can prompt
+another decision. If a spell wears off as described, auto-walk can
+continue over the same checked route. If a low bridge
 blocks your way after you cast the spell, auto-walk can offer a detour
 to the same bank. If the spell ends in the shallows, auto-walk checks
 the way to shore from your feet. It can resume walking if there is
@@ -755,13 +788,29 @@ reach. It asks for your agreement before you leave land. A new long swim
 to an underwater target also needs confirmation if you are already at
 the surface. A short, clear dive from the water can start directly if
 you have enough air to get back up. Otherwise, auto-walk checks for a
-closer place to dive. It can stop at the surface and explain the risk.
+closer place to dive. You can accept a dive even if you might drown
+on the way down or while returning. If you select another underwater
+target while submerged, the return estimate includes swimming back to
+where you started and then up to air. A ceiling can block that ascent.
+
+Press **Home** to hear how long it may take to reach the dive, swim
+down and retrace the underwater path. Only the Water Breathing left
+when you dive helps underwater. After it expires, you use ordinary
+breath. The estimate assumes you turn back straight away and swim at
+the same speed. Waiting, taking a detour or fighting can cost you air.
 
 At a steep bank, auto-walk can look for a place to step into the water
 and a swim that continues beyond it. If the way down goes under a shelf
 or round a bend, listen for the distance you'll swim underwater. Press
 **Home** during the warning to hear how far below the surface the target
-is. **Auto-walk stops at the target.** Leave enough air to get back out.
+is. If you get pushed off course near the target, auto-walk can check
+for a shorter way into reach. It can turn above a shelf without
+taking you deeper than planned.
+
+**Auto-walk stops at the target. You must surface yourself.** It
+won't interrupt an accepted dive when you run out of air. In open
+water, aim up with **Shift + Up** and swim forward. Under a ledge,
+first swim back to the opening.
 
 Slowfall can protect you on a descent. Water Walking can keep you on the
 surface, but you'll need to end it to dive. Watch your breath even if you
@@ -805,7 +854,8 @@ side.
   slow down freely along the way.
 - On arrival it announces "Arrived at *name*." A person or object must be
   within reach, even when you're directly above or below it. If auto-walk
-  can't find a safe route to that level, it stops and tells you.
+  can't find a route to that level, it tells you. It may still offer
+  a drop toward a lower target. Listen for “This crossing only.”
   If you can already reach an item or container, even through an open
   shelf, auto-walk announces arrival without moving. Press **Space** to
   interact with it. Auto-walk also checks whether you can talk to a person
@@ -1039,8 +1089,10 @@ Note the destination and approximate time so we can find the attempt.
 Auto-walk keeps up to 64 recent movement samples in memory. A refusal,
 stop, recovery attempt or loss of health can write these to the log.
 They include in-game positions, movement controls, health, fatigue,
-breath and Slowfall time. A walk that loses health also records how it
-ended. No test mode is needed. The log stays on your computer until you
-share it. Review it first if you'd like to remove personal folder names.
+breath and Slowfall time. The log records the warning, any confirmation,
+dive times, remaining Water Breathing and the reason a crossing ended.
+A walk that loses health also records how it ended. No test mode is
+needed. The log stays on your computer until you share it. Review it
+first if you'd like to remove personal folder names.
 
 Thank you for testing, and for helping make Morrowind playable for everyone.

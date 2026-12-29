@@ -12,12 +12,12 @@
 
 namespace MWAccessibility
 {
-    // One fresh game per route. See scripts/test_autowalk.py.
+    // One isolated profile per route. See scripts/test_autowalk.py.
     class AutoWalkTest
     {
     public:
         static bool requested();
-        AutoWalkTest(const std::filesystem::path& directory, const std::string& cell);
+        AutoWalkTest(const std::filesystem::path& directory, const std::string& cell, bool replay);
         void update(float dt);
 
     private:
@@ -27,6 +27,8 @@ namespace MWAccessibility
             Settling,
             Walking,
             CheckingStop,
+            ManualFall,
+            ManualReturn,
             Opening,
             Closing,
             WaitingForDialogue,
@@ -43,6 +45,12 @@ namespace MWAccessibility
         std::string mRecord;
         ESM::RefNum mRef;
         bool mDoorExit = false;
+        bool mMeasureReturn = false;
+        float mReturnStart = 0.f;
+        float mReturnBreath = 0.f;
+        float mReturnHeight = 0.f;
+        unsigned mReturnTurns = 0;
+        bool mReturnAngled = false;
         float mTolerance;
         float mTimeout;
         float mElapsed = 0;
@@ -56,6 +64,8 @@ namespace MWAccessibility
         float mNextSample = 0;
         bool mMoved = false;
         bool mGround = false;
+        bool mSwimming = false;
+        bool mSubmerged = false;
         float mTraceJumpUntil = 0;
         Stage mStage = Stage::Loading;
     };

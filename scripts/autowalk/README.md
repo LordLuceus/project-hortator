@@ -95,8 +95,14 @@ The log's `rawEnd` can be a point on the mesh, far from that placement.
   (held Shift + Enter and then Home for full details), `move` (displace the player before confirming) and `reselect`
   (press Shift + Enter with a different scanner selection). For stale-plan tests only, `advance`
   releases the crossing pause so a timed fixture can change the world before confirmation.
-  The test action `delay` confirms and holds the dry approach for ten seconds
-  while spell time runs. Use it to test the second check before takeoff.
+  Start the list with `direct` to request a single local crossing with Alt + Shift + Enter.
+  When the warning offers a walk around the crossing, `walk-around` presses Escape followed
+  by Shift + Enter to try that route.
+  The test actions `delay` and `long-delay` confirm and hold the dry approach for ten and
+  25 seconds respectively while spell time runs. Use them to test the check before takeoff.
+  Use `interrupt` after `confirm` to send the bound forward key during a submerged dive
+  or while falling. After an interruption in the air, the test follows the fall through
+  impact to check that releasing control does not prevent damage.
   Use `hud` after `confirm` to open the accessible HUD during a swim, wait three seconds,
   move down one row and close it. A low-health pause on a long detour uses the same
   list of responses. A queued `confirm` can therefore continue into combat.
@@ -104,19 +110,32 @@ The log's `rawEnd` can be a point on the mesh, far from that placement.
   `map-hud` to open the HUD, wait two seconds, move down a row and close it. The test
   checks that closing the HUD leaves the map pause in place. Ordinary map waits
   need no response.
+- **measureReturn** is optional for a submerged object or door in open water.
+  When true, the test first requires arrival in activation range, underwater, with
+  auto-walk off and movement released. It then simulates looking up and swimming
+  forward. The arrival trace ends at the target. The log records the time back
+  to air, minimum breath and final health. Include the ascent in the timeout.
 - **expect** defaults to `pass`. For walking routes, `unreachable` requires a route refusal before moving.
   Use `safe-stop` when a replan fails after movement or when recovery finds no safe move or exit from water.
+  Use `death` for lethal damage and `stopped` for a single crossing that ends short of the target.
   A missing reference, generic stall or timeout fails both checks. The collision suite checks the trace
   for damage and other hazards independently. The locked room and locked cell examples test refusal
   to cross a locked door. The jail door itself must remain approachable.
 - **timeout** limits walking or waiting for dialogue in seconds (default 60, maximum 3600). A separate wall-clock
   limit of 90 seconds plus twice the timeout covers startup, menus, hangs and shutdown.
 
-The runner sets `OPENMW_AUTOWALK_TEST=1` only for the child process. The engine allows this mode only on
-a fresh skip-menu start without a save or startup script. After two gameplay seconds it places the
-player, waits three more seconds for physics to settle, and fails with `start-drift` if the player
-moved over 64 units. It then invokes the scanner's autowalker or object activation directly.
-Scanner key handling, prior quest state and travel through the exit are outside the test.
+The runner sets `OPENMW_AUTOWALK_TEST=1` only for the child process. A normal test uses a fresh
+skip-menu start. After two gameplay seconds it places the player and waits three more seconds
+for physics to settle. It fails with `start-drift` if the player moved over 64 units.
+The harness starts the scanner's autowalker or activates the object. Crossing decisions use
+the scanner's key handler.
+
+To keep a saved character's position, stats and quest state, use
+`python scripts/test_autowalk.py --replay PATH_TO_SAVE.omwsave scripts/autowalk/crossings/broken-broadsword.json`.
+The runner copies the save into each disposable profile. The engine accepts only that profile's
+`replay.omwsave` in test mode and still rejects startup scripts. It skips placement, lets the world
+run for three seconds and checks the start against the JSON. Timed effects and combat can progress.
+The original save is untouched. The profile contains a copy of it, so review the files before sharing.
 
 ## Read the results
 
@@ -126,8 +145,9 @@ It leaves each profile there for inspection. Old run directories can be removed 
 - `summary.json` contains each route's expected and actual status, elapsed seconds after settling and engine exit code.
 - Each profile contains the submitted `route.json`, `result.txt`, `openmw.log`, `process.log` and
   `trace.csv` with samples every 0.1 seconds on the ground, every 0.025 seconds in the air (subject to
-  the frame rate), on changes in ground contact and at completion. A jump input starts two seconds of
-  sampling every frame so the trace shows the actual takeoff, landing and runout. It records position,
+  the frame rate) and at completion. The trace also records each change in ground contact, swimming or
+  submersion. A jump input starts two seconds of sampling every frame so the trace shows the actual
+  takeoff, landing and runout. It records position,
   walk activity, arrival, ground contact, swimming, submersion, health, fatigue, breath remaining,
   jump input, forward and sideways movement, yaw, requested run (`run`), actual stance (`running`)
   and requested yaw change (`turn`). The `loading` column marks a wait for more map data

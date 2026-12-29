@@ -536,6 +536,29 @@ class Exploration(unittest.TestCase):
         self.assertEqual(flagged(consent + consent), [])
         self.assertEqual(flagged("autowalk crossing confirmed"), [])
 
+    def test_accepted_drowning_counts_once_at_the_dive_and_excludes_the_manual_return(self):
+        def read(log):
+            (self.path / "openmw.log").write_text(log, encoding="utf-8")
+            return explore.evidence(self.path, ("death", 10, 0))
+
+        fall = "autowalk crossing confirmed damage=5.1 dive=0 drowning=24 risk=later-dive-risk\n"
+        swim = "autowalk crossing confirmed damage=0 dive=450 drowning=4 returnDrowning=20 risk=drowning-risk\n"
+        revise = "autowalk crossing confirmed damage=0 dive=450 drowning=9 returnDrowning=25 risk=fatal-dive\n"
+        stroke = "autowalk diving elapsed=0.1 breath=3 coverage=0\n"
+        self.assertEqual(read(fall + swim)["confirmed_risk"], 5.1)
+        self.assertEqual(read(fall + swim + stroke)["confirmed_risk"], 9.1)
+        revised = read(fall + swim + revise + stroke)
+        self.assertEqual(revised["confirmed_risk"], 14.1)
+        self.assertEqual(revised["accepted_risks"], ["later-dive-risk", "drowning-risk", "fatal-dive"])
+
+    def test_unknown_or_ongoing_damage_has_no_total_to_compare(self):
+        for field in ("unknownRate=1", "stopDamagePerSecond=20"):
+            (self.path / "openmw.log").write_text(
+                f"autowalk crossing confirmed damage=0 {field} risk=may-die\n", encoding="utf-8")
+            row = explore.evidence(self.path, ("pass", 1, 0))
+            self.assertIsNone(row["confirmed_risk"])
+            self.assertEqual(row["accepted_risks"], ["may-die"])
+
     def test_spells_during_health_loss_do_not_hide_missing_attacks_or_falls(self):
         (self.path / "openmw.log").write_text(
             "Collision spell during loss\ta spell\tan actor\t(0,0,1)\n"

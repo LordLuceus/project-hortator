@@ -574,6 +574,9 @@ namespace
         EXPECT_EQ(fresh->mLanding.mFeet, middle);
         EXPECT_EQ(fresh->mFurther.mCount, 1u);
         EXPECT_EQ(fresh->mFurther.mDamage, 14.f);
+        ASSERT_TRUE(fresh->mGuide && fresh->mGuide->mNext);
+        EXPECT_EQ(fresh->mGuide->mNext->mLanding.mDamage, 14.f);
+        EXPECT_EQ(result->mGuide->mNext->mLanding.mDamage, 7.f);
         inReach = false;
         EXPECT_FALSE(recheck());
         inReach = true;
@@ -1884,7 +1887,7 @@ namespace
         }
         EXPECT_EQ(plan.mApproach.size(), 3);
         plan.mEffects.mWaterBreathing = { 1, 5 };
-        EXPECT_TRUE(around().empty());
+        EXPECT_FALSE(around().empty());
         plan.mEffects = {};
         state.mCommitted = true;
         EXPECT_TRUE(around().empty());
@@ -1998,7 +2001,7 @@ namespace
         EXPECT_TRUE(around().empty());
         dry.mDeepWater = [](const auto&) { return false; };
         plan.mEffects.mSlowFall = { 10, 30 };
-        EXPECT_TRUE(around().empty());
+        EXPECT_EQ(around(), path);
         plan.mEffects = {};
         plan.mApproach.pop_back();
         EXPECT_TRUE(around().empty());
@@ -2100,6 +2103,8 @@ namespace
             feet = point;
         }
         plan.mEffects.mSlowFall = { 1, 3 };
+        EXPECT_EQ(bankDetour(dry, state, pos, yaw), around);
+        plan.mEffects.mWaterWalking = { 1, 3 };
         EXPECT_TRUE(bankDetour(dry, state, pos, yaw).empty());
         plan.mEffects = {};
         dry.mDeepWater = [](const auto& p) { return p.z() < 8.f || (p.y() > 84.f && p.y() < 116.f); };
@@ -2208,7 +2213,7 @@ namespace
         EXPECT_TRUE(dry.connects(path.front(), path.back()));
 
         plan.mEffects.mJump = { 10, 5 };
-        EXPECT_TRUE(approachDetour(dry, state, {}, 0.f).empty());
+        EXPECT_EQ(approachDetour(dry, state, {}, 0.f), path);
         plan.mEffects = {};
         state.mCommitted = true;
         EXPECT_TRUE(approachDetour(dry, state, {}, 0.f).empty());
@@ -2246,7 +2251,7 @@ namespace
         EXPECT_TRUE(approachDetour(dry, state, {}, 0.f).empty());
         state.mCommitted = false;
         plan.mEffects.mSlowFall = { 30, 2 };
-        EXPECT_TRUE(approachDetour(dry, state, {}, 0.f).empty());
+        EXPECT_EQ(approachDetour(dry, state, {}, 0.f), path);
         plan.mEffects = {};
         dry.mDeepWater = [](const auto& p) { return p.x() > 20; };
         EXPECT_TRUE(approachDetour(dry, state, {}, 0.f).empty());
@@ -3156,6 +3161,56 @@ namespace
         EXPECT_EQ(first.confirmationFailure(changed), WalkBlockage::Type::TakeoffChanged);
     }
 
+    TEST(AutoWalkJourney, TimesApproachToLaterDiveFromTheFirstLandingAtTheRespectiveSpeeds)
+    {
+        Journey journey;
+        const auto drop = [&](float x, float z, bool wet) {
+            auto step = std::make_unique<CrossingPlan>();
+            step->mDrop = 200.f;
+            step->mApproach.push_back({ x, 0, z + 200 });
+            step->mPath.push_back({ x, 0, z });
+            step->mSeconds = 100.f;
+            journey.push_back({ { x, 0, z }, wet, std::move(step) });
+        };
+        drop(100, 400, false);
+        journey.push_back({ { 400, 0, 400 }, false, {} });
+        drop(500, 200, true);
+        journey.push_back({ { 900, 0, 200 }, true, {} });
+        CrossingPlan plan;
+        plan.mStart = { 0, 0, 600 };
+        const auto onward = firstLeg(journey, plan);
+        ASSERT_EQ(onward.size(), 3u);
+        ASSERT_EQ(plan.mPath.size(), 1u);
+        // Only 600 units on foot and 400 in water remain.
+        EXPECT_FLOAT_EQ(onwardSeconds(onward, plan.mPath.back(), 100, 50), 14.f);
+        EXPECT_FLOAT_EQ(onwardSeconds(onward, plan.mPath.back(), 200, 100), 7.f);
+    }
+
+    TEST(AutoWalkJourney, CombinesDryDropsButStopsForANewDecisionOnEachLanding)
+    {
+        Journey journey;
+        for (int i = 1; i <= 3; ++i)
+        {
+            auto step = std::make_unique<CrossingPlan>();
+            const osg::Vec3f landing(0, i * 320.f, -i * 650.f);
+            step->mPath = { landing };
+            step->mDrop = 650;
+            step->mDamage = i * 4.f;
+            journey.push_back({ landing, false, std::move(step) });
+        }
+        CrossingPlan plan;
+        firstLeg(journey, plan);
+        ASSERT_EQ(plan.mPath.size(), 1u);
+        EXPECT_EQ(plan.mPath.front(), journey.front().mPoint);
+        EXPECT_EQ(plan.mFurther.mCount, 2u);
+        EXPECT_FLOAT_EQ(plan.mFurther.mDamage, 20.f);
+        EXPECT_FALSE(plan.mDropsToWater);
+        auto single = plan;
+        single.mOneWay = true;
+        EXPECT_FALSE(plan.sameCrossing(single));
+        EXPECT_TRUE(single.sameCrossing(single));
+    }
+
     TEST(AutoWalkJourney, TerraceToWaterRequiresEveryLandingAndOnlyApprovesTheFirstDrop)
     {
         Waterfront world;
@@ -3226,12 +3281,11 @@ namespace
         const osg::Vec3f goal(0, 340, 0);
         JourneyStats stats;
         EXPECT_TRUE(findJourney(graph, {}, goal, false, 128, stats).empty());
-        graph.mField = [](const auto&, const auto&, const osg::Vec3f& direction, float damage) {
+        graph.mField = [](const auto&, const auto&, const osg::Vec3f& direction) {
             if (direction.y() < 0.99f)
                 return std::unique_ptr<CrossingPlan>{};
-            EXPECT_EQ(damage, 0.f);
             auto field = std::make_unique<CrossingPlan>();
-            field->mTerrain = "Test field";
+            field->mTerrain = { "Test field" };
             field->mSpan = 110.f;
             field->mDamage = 8.f;
             field->mPath = { { 0, 100, 0 }, { 0, 180, 0 }, { 0, 260, 0 } };
@@ -3246,7 +3300,7 @@ namespace
         firstLeg(journey, plan);
         ASSERT_EQ(plan.mPath.size(), 3u);
         EXPECT_EQ(plan.mPath.back().y(), 260);
-        EXPECT_EQ(plan.mTerrain, "Test field");
+        EXPECT_EQ(plan.mTerrain, std::vector<std::string>{ "Test field" });
         EXPECT_EQ(plan.mSpan, 110);
         EXPECT_EQ(plan.mDamage, 8);
     }
@@ -3258,11 +3312,11 @@ namespace
         JourneyGraph graph{ dry, dry, [](const auto&) { return true; },
             [](const auto& p) { return p.y() > 90 && p.y() < 200; }, [](const auto& p, bool) { return p.y() > 300; },
             {} };
-        graph.mField = [](const osg::Vec3f& from, const auto&, const osg::Vec3f& direction, float damage) {
-            if (direction.y() < 0.99f || damage > 0.f)
+        graph.mField = [](const osg::Vec3f& from, const auto&, const osg::Vec3f& direction) {
+            if (direction.y() < 0.99f)
                 return std::unique_ptr<CrossingPlan>{};
             auto field = std::make_unique<CrossingPlan>();
-            field->mTerrain = "Test field";
+            field->mTerrain = { "Test field" };
             field->mDamage = 35.f;
             field->mPath.emplace_back(from.x(), 260.f, 0.f);
             return field;
@@ -3547,7 +3601,7 @@ namespace
         EXPECT_GT(closed.mBlocked, 0u);
         EXPECT_EQ(closed.mBlocked, closed.mNoSupport);
         EXPECT_STRNE(walkFailureKey(WalkBlockage::Type::SearchLimit), walkFailureKey(WalkBlockage::Type::NoConnection));
-        EXPECT_STRNE(walkFailureKey(WalkBlockage::Type::SearchLimit), walkFailureKey(WalkBlockage::Type::LethalDrop));
+        EXPECT_STRNE(walkFailureKey(WalkBlockage::Type::SearchLimit), walkFailureKey(WalkBlockage::Type::CannotDive));
     }
 
     TEST(AutoWalkJourney, ReportsLoadingOnlyForAnIncompleteSearchWithLocalMapProgress)
@@ -3567,7 +3621,7 @@ namespace
         failure.mType = Type::ExitSearchLimit;
         failure.noteMapProgress(9, 3, true);
         EXPECT_TRUE(failure.mMapLoading);
-        for (auto reason : { Type::LethalDrop, Type::Breath, Type::Locked, Type::TerrainChanged })
+        for (auto reason : { Type::CannotDive, Type::NoFooting, Type::Locked, Type::TerrainChanged })
         {
             failure.mType = reason;
             failure.noteMapProgress(9, 3, true);
@@ -3646,7 +3700,7 @@ namespace
         stats.mDiveBlocked = 2;
         EXPECT_EQ(stats.failure({}, {}, 130, true, true), Reason::DiveSearchLimit);
         EXPECT_TRUE(isIncompleteRoute(Reason::AscentSearchLimit));
-        EXPECT_FALSE(isIncompleteRoute(Reason::LethalDrop));
+        EXPECT_FALSE(isIncompleteRoute(Reason::CannotDive));
     }
 
     TEST(AutoWalkJourney, ConnectsGapSwimAndSecondLaunchButOnlyReturnsTheFirstDecision)
@@ -3662,17 +3716,14 @@ namespace
         bool resumed = false;
         const JourneyGraph graph{ land, channel, [](const auto& p) { return p.y() >= 500; },
             [](const auto&) { return false; }, [](const auto& p, bool wet) { return p.y() > 810 && !wet; },
-            [&](const auto& from, const auto& lip, const osg::Vec3f& dir, float distance, float damage, bool blocked) {
+            [&](const auto& from, const auto& lip, const osg::Vec3f& dir, float distance, bool blocked) {
                 if (blocked || dir.y() < 0.99f || (lip.y() > 500 && !second))
                     return std::unique_ptr<CrossingPlan>{};
                 auto plan = std::make_unique<CrossingPlan>();
                 plan->mApproach.push_back(from);
                 plan->mGap = 90;
                 if (lip.y() > 500 && !resumed)
-                {
                     EXPECT_GT(distance, 500);
-                    EXPECT_EQ(damage, 3);
-                }
                 plan->mDamage = 3;
                 plan->mPath.emplace_back(0.f, lip.y() < 500 ? 240.f : 750.f, 0.f);
                 return plan;
@@ -3730,6 +3781,25 @@ namespace
         EXPECT_TRUE(swimDetour(crossing, {}, 25.f, [](const auto&, const auto& p) { return p.x() != 0.f; }).empty());
     }
 
+    TEST(AutoWalkCrossing, DrowningBelongsOnlyToTheCommittedSwimOrDive)
+    {
+        Crossing crossing;
+        crossing.mPlan.mWater = 1500.f;
+        crossing.mConfirmed = true;
+        EXPECT_FALSE(crossing.committedToWater()); // A slip on the approach.
+        crossing.mCommitted = true;
+        EXPECT_TRUE(crossing.committedToWater()); // A collapse on the surface.
+        crossing.mPlan.mWater = 0.f;
+        crossing.mPlan.mDepth = 500.f;
+        EXPECT_TRUE(crossing.committedToWater()); // A dive straight down.
+        crossing.mPlan.mDepth = 0.f;
+        crossing.mPlan.mDrop = 500.f;
+        EXPECT_FALSE(crossing.committedToWater()); // A missed ledge.
+        crossing.mPlan.mDrop = 0.f;
+        crossing.mPlan.mTerrain = { "Lava" };
+        EXPECT_FALSE(crossing.committedToWater());
+    }
+
     TEST(AutoWalkCrossing, SwimCorrectionKeepsEveryTurnOfAnApprovedDive)
     {
         Crossing crossing;
@@ -3780,10 +3850,313 @@ namespace
         ASSERT_EQ(turn.size(), plan.mPath.size() + 2);
         EXPECT_TRUE(std::equal(plan.mPath.rbegin(), plan.mPath.rend() - 1, turn.rbegin()));
         plan.mEffects.mWaterBreathing = { 12.f, 8.f };
-        EXPECT_TRUE(find().empty());
+        EXPECT_FALSE(find().empty());
         plan.mEffects = {};
         plan.mPath.pop_front();
+        // Rejoin a long final surface leg before descending, even when
+        // the dive point is already the very next waypoint.
+        const auto last = find();
+        ASSERT_EQ(last.size(), plan.mPath.size() + 3);
+        EXPECT_TRUE(std::equal(plan.mPath.rbegin(), plan.mPath.rend(), last.rbegin()));
+        EXPECT_LT(last[2].y(), plan.mPath.front().y());
+        EXPECT_EQ(last[2].z(), 0.f);
+        plan.mPath.pop_front();
         EXPECT_TRUE(find().empty()); // Cannot take a shortcut to a submerged turn.
+    }
+
+    TEST(AutoWalkCrossing, ABlockedRejoinCanOnlyShortenACheckedSurfaceLegAfterProgress)
+    {
+        Crossing state;
+        state.mConfirmed = state.mCommitted = state.mLeftBank = true;
+        auto& plan = state.mPlan;
+        plan.mWater = 800.f;
+        plan.mDepth = 250.f;
+        plan.mPath = { { 0, 80, 0 }, { 500, 140, 0 }, { 500, 140, -250 } };
+        const auto open = [&](const auto& from, const auto& to) { return from == osg::Vec3f() && to == plan.mPath[1]; };
+        state.mDetouredAt = remainingWalkDistance({}, plan.mPath);
+        EXPECT_TRUE(swimDetour(state, {}, 25.f, open).empty());
+        state.mDetouredAt += 50.f;
+        EXPECT_TRUE(swimDetour(state, {}, 25.f, [](const auto&, const auto&) { return false; }).empty());
+        auto path = swimDetour(state, {}, 25.f, open);
+        plan.mPath.pop_front();
+        EXPECT_EQ(path, plan.mPath);
+        plan.mPath.front() = { 0, 70, 0 };
+        state.mDetouredAt = remainingWalkDistance({}, plan.mPath) + 60.f;
+        EXPECT_TRUE(swimDetour(state, {}, 25.f, open).empty()); // Keep the dive point.
+    }
+
+    TEST(AutoWalkCrossing, SwimmerCanShortenTheDetourAfterFinishingTheSidewaysStroke)
+    {
+        Crossing state;
+        state.mConfirmed = state.mCommitted = state.mLeftBank = true;
+        auto& plan = state.mPlan;
+        plan.mWater = 800.f;
+        plan.mDepth = 250.f;
+        plan.mPath = { { 0, 800, 0 }, { 0, 800, -250 } };
+        const auto open = [](const auto&, const auto& to) { return to.z() == 0.f; };
+        auto bypass = swimDetour(state, {}, 25.f, open);
+        ASSERT_EQ(bypass.size(), 5u);
+        state.useSwimDetour({}, bypass, false);
+        EXPECT_TRUE(swimDetour(state, {}, 25.f, open).empty());
+
+        const auto side = plan.mPath.front();
+        plan.mPath.pop_front();
+        EXPECT_GT(remainingWalkDistance(side, plan.mPath), state.mDetouredAt);
+        EXPECT_TRUE(swimDetour(state, side, 25.f, [](const auto&, const auto&) { return false; }).empty());
+        auto direct = swimDetour(state, side, 25.f, open);
+        plan.mPath.pop_front();
+        ASSERT_EQ(direct, plan.mPath);
+        EXPECT_EQ(direct.front(), bypass[2]);
+    }
+
+    TEST(AutoWalkCrossing, ABlockedFirstStrokeCanTryTheOtherSideOfTheSameSurfaceDetourOnce)
+    {
+        Crossing state;
+        state.mConfirmed = state.mCommitted = state.mLeftBank = true;
+        auto& plan = state.mPlan;
+        plan.mWater = 850.f;
+        plan.mDepth = 250.f;
+        plan.mDiveTurns = 1;
+        plan.mPath = { { 0, 800, 0 }, { 0, 820, -90 }, { 0, 850, -250 } };
+        const auto open = [](const auto&, const auto& to) { return to.z() == 0.f; };
+        const float initial = remainingWalkDistance({}, plan.mPath);
+        auto right = swimDetour(state, {}, 25.f, open);
+        ASSERT_EQ(right.size(), 6u);
+        ASSERT_GT(right.front().x(), 0.f);
+        state.useSwimDetour({}, right, false);
+        EXPECT_TRUE(swimDetour(state, {}, 25.f, open).empty());
+        state.mStall = 1.f;
+        for (int blocked = 0; blocked < 3; ++blocked)
+        {
+            int segment = 0;
+            const auto obstructed = [&](const auto&, const auto&) { return segment++ % (blocked + 1) != blocked; };
+            EXPECT_TRUE(swimDetour(state, {}, 25.f, obstructed).empty());
+            EXPECT_EQ(segment, 2 * (blocked + 1));
+        }
+        auto left = swimDetour(state, {}, 25.f, open);
+        ASSERT_EQ(left.size(), right.size());
+        EXPECT_LT(left.front().x(), 0.f);
+        EXPECT_LT(left[1].x(), 0.f);
+        EXPECT_TRUE(std::equal(left.begin() + 2, left.end(), right.begin() + 2));
+        state.useSwimDetour({}, std::move(left), false);
+        EXPECT_FLOAT_EQ(state.mDetouredAt, initial);
+        state.mStall = 1.f;
+        EXPECT_TRUE(swimDetour(state, {}, 25.f, open).empty());
+    }
+
+    TEST(AutoWalkCrossing, SlidingAlongABlockerCanLeaveRoomForAShorterTurnOnTheOtherSide)
+    {
+        Crossing state;
+        state.mConfirmed = state.mCommitted = state.mLeftBank = true;
+        auto& plan = state.mPlan;
+        plan.mWater = 850.f;
+        plan.mDepth = 250.f;
+        plan.mPath = { { 0, 800, 0 }, { 0, 850, -250 } };
+        constexpr float radius = 25.f;
+        const auto clear = [](const auto&, const auto& to) { return to.z() == 0.f; };
+        auto right = swimDetour(state, {}, radius, clear);
+        ASSERT_EQ(right.size(), 5u);
+        state.useSwimDetour({}, right, false);
+        state.mStall = 1.f;
+        // A little backward drift makes the original width too costly.
+        const osg::Vec3f pos(20, -8, 0);
+        const auto left = swimDetour(state, pos, radius, clear);
+        ASSERT_EQ(left.size(), right.size());
+        EXPECT_LT(left.front().x(), 0.f);
+        EXPECT_LT((left.front() - pos).length(), right.front().length());
+        EXPECT_TRUE(std::equal(left.begin() + 2, left.end(), right.begin() + 2));
+        EXPECT_LE(remainingWalkDistance(pos, left), state.mDetouredAt + 6 * radius);
+        EXPECT_TRUE(swimDetour(state, { 20, -30, 0 }, radius, clear).empty());
+    }
+
+    TEST(AutoWalkCrossing, ASecondBlockerCanInterceptTheOriginalSwimAfterRejoining)
+    {
+        Crossing state;
+        state.mConfirmed = state.mCommitted = state.mLeftBank = true;
+        auto& plan = state.mPlan;
+        plan.mWater = 1000.f;
+        plan.mDepth = 230.f;
+        plan.mPath = { { 0, 1000, 0 }, { 0, 1000, -230 } };
+        state.mDetouredAt = remainingWalkDistance({}, plan.mPath);
+        const auto swim = [&](float distance) {
+            return swimDetour(state, { 0, distance, 0 }, 25.f, [](const auto&, const auto& to) { return to.z() == 0; });
+        };
+        EXPECT_TRUE(swim(90.f).empty());
+        const auto around = swim(125.f);
+        ASSERT_GT(around.size(), plan.mPath.size());
+        EXPECT_TRUE(std::equal(plan.mPath.rbegin(), plan.mPath.rend(), around.rbegin()));
+        plan.mPath = around;
+        EXPECT_TRUE(swim(125.f).empty());
+    }
+
+    constexpr auto openWater = [](const osg::Vec3f&, const osg::Vec3f&) { return true; };
+
+    TEST(AutoWalkCrossing, AnObstructedFinalDiveStrokeCanOnlyShortenToACheckedPoint)
+    {
+        Crossing state;
+        auto& plan = state.mPlan;
+        plan.mDepth = 500.f;
+        plan.mPath = { { 100, 0, -300 }, { 130, 0, -450 } };
+        const osg::Vec3f pos(90, 0, -420);
+        const auto clear = [](const auto&) { return true; };
+        state.mConfirmed = state.mCommitted = true;
+        EXPECT_FALSE(adjustDiveFinish(state, pos, 25.f, openWater, clear));
+        state.mDiving = true;
+        EXPECT_FALSE(adjustDiveFinish(state, pos, 25.f, openWater, clear));
+        plan.mPath.pop_front();
+        EXPECT_FALSE(adjustDiveFinish(state, { 50, 0, -420 }, 25.f, openWater, clear));
+        EXPECT_FALSE(adjustDiveFinish(state, { 90, 0, -460 }, 25.f, openWater, clear));
+        EXPECT_FALSE(adjustDiveFinish(state, pos, 25.f, openWater, [](const auto&) { return false; }));
+        EXPECT_EQ(plan.mPath.front(), osg::Vec3f(130, 0, -450));
+        auto shelf = state;
+        EXPECT_TRUE(adjustDiveFinish(shelf, pos, 25.f, openWater, [](const auto& p) { return p.z() > -440; }));
+        EXPECT_EQ(shelf.mPlan.mPath.front(), osg::Vec3f(90, 0, -435));
+        EXPECT_TRUE(adjustDiveFinish(state, pos, 25.f, openWater, [](const auto& p) { return p.x() > 100; }));
+        EXPECT_EQ(plan.mPath.front(), osg::Vec3f(110, 0, -450));
+        EXPECT_FALSE(adjustDiveFinish(state, pos, 25.f, openWater, clear));
+    }
+
+    TEST(AutoWalkCrossing, VerticalDiveCanAngleTheLastStrokeWithoutSpendingMoreAirOrGoingDeeper)
+    {
+        Crossing crossing;
+        crossing.mConfirmed = crossing.mCommitted = crossing.mDiving = true;
+        crossing.mPlan.mDepth = 500.f;
+        const osg::Vec3f end(25, 30, -440);
+        const osg::Vec3f pos(25, 30, -350);
+        crossing.mPlan.mPath = { end };
+        const auto original = crossing;
+        const auto checked = [&](const auto& point) {
+            EXPECT_LT((point - pos).length(), (end - pos).length());
+            EXPECT_GE(point.z(), end.z());
+            return point.x() < pos.x() - 10.f && point.z() < -430.f;
+        };
+        EXPECT_FALSE(adjustDiveFinish(crossing, { 25, 30, -250 }, 25.f, openWater, checked));
+        EXPECT_FALSE(adjustDiveFinish(crossing, pos, 25.f, openWater, [](const auto&) { return false; }));
+        EXPECT_EQ(crossing.mPlan.mPath, original.mPlan.mPath);
+        ASSERT_TRUE(adjustDiveFinish(crossing, pos, 25.f, openWater, checked));
+        EXPECT_TRUE(checked(crossing.mPlan.mPath.front()));
+        EXPECT_FALSE(adjustDiveFinish(crossing, pos, 25.f, openWater, checked));
+    }
+
+    TEST(AutoWalkCrossing, SidewaysDriftOnTheLastDiveStrokeCanStillEndInReach)
+    {
+        Crossing crossing;
+        crossing.mConfirmed = crossing.mCommitted = crossing.mDiving = true;
+        crossing.mPlan.mDepth = 480.f;
+        const osg::Vec3f pos(0, 0, -460);
+        const osg::Vec3f end(40, 0, -480);
+        crossing.mPlan.mPath = { end };
+        const auto clear = [&](const auto& p) {
+            EXPECT_LT((p - pos).length(), (end - pos).length());
+            EXPECT_GE(p.z(), end.z());
+            return p.x() > 10 && p.y() > 10;
+        };
+        ASSERT_TRUE(adjustDiveFinish(crossing, pos, 25.f, openWater, clear));
+        EXPECT_TRUE(clear(crossing.mPlan.mPath.front()));
+    }
+
+    TEST(AutoWalkCrossing, TheLastStrokeCanTurnWithinOneRadius)
+    {
+        Crossing state;
+        state.mConfirmed = state.mCommitted = state.mDiving = true;
+        state.mPlan.mDepth = 250.f;
+        const osg::Vec3f pos(0, 0, -220);
+        const osg::Vec3f goal(15, 0, -235);
+        state.mPlan.mPath = { goal };
+        const auto inReach = [&](const auto& p) {
+            EXPECT_LT((p - pos).length(), (goal - pos).length());
+            EXPECT_GE(p.z(), goal.z());
+            return std::abs(p.y()) > 4.f || p == (pos + goal) * 0.5f;
+        };
+        ASSERT_TRUE(adjustDiveFinish(state, pos, 25.f, openWater, inReach));
+        EXPECT_GT(std::abs(state.mPlan.mPath.front().y()), 4.f);
+    }
+
+    TEST(AutoWalkCrossing, ASecondShoveRequiresMeasurableProgressOnTheNewStroke)
+    {
+        Crossing state;
+        state.mConfirmed = state.mCommitted = state.mDiving = true;
+        state.mPlan.mDepth = 350.f;
+        state.mPlan.mPath = { { 40, 0, -350 } };
+        const auto adjust = [&](const osg::Vec3f& pos) {
+            return adjustDiveFinish(state, pos, 25.f, openWater, [](const auto&) { return true; });
+        };
+        ASSERT_TRUE(adjust({ 0, 0, -290 }));
+        const float initial = state.mLastDiveStroke;
+        EXPECT_FALSE(adjust({ 0, 0, -294 }));
+        ASSERT_TRUE(adjust({ -15, 0, -330 }));
+        EXPECT_LT(state.mLastDiveStroke, initial);
+        EXPECT_FALSE(adjust({ -15, 0, -330 }));
+    }
+
+    TEST(AutoWalkCrossing, AShiftAboveAShelfNeedsTwoClearStrokesWithinTheRemainingDistance)
+    {
+        Crossing state;
+        state.mConfirmed = state.mCommitted = state.mDiving = true;
+        state.mPlan.mDepth = 250.f;
+        const osg::Vec3f pos(0, 0, -200);
+        const osg::Vec3f goal(25, 0, -245);
+        state.mPlan.mPath = { goal };
+        const auto inReach = [](const auto& p) { return p.x() >= 15 && p.z() < -230; };
+        const auto across = [](const auto& from, const auto& to) { return from.z() == to.z(); };
+        EXPECT_FALSE(adjustDiveFinish(state, pos, 25.f, across, inReach));
+        EXPECT_EQ(state.mPlan.mPath.front(), goal);
+        const auto around = [&](const auto& a, const auto& b) { return across(a, b) || a.x() > 15.f; };
+        ASSERT_TRUE(adjustDiveFinish(state, pos, 25.f, around, inReach));
+        const auto& path = state.mPlan.mPath;
+        ASSERT_EQ(path.size(), 2u);
+        EXPECT_EQ(state.mPlan.divePoints(), 2u);
+        EXPECT_TRUE(across(pos, path.front()));
+        EXPECT_TRUE(around(path.front(), path.back()));
+        EXPECT_TRUE(inReach(path.back()));
+        EXPECT_LT(remainingWalkDistance(pos, path), (goal - pos).length());
+        EXPECT_GE(path.back().z(), goal.z());
+    }
+
+    TEST(AutoWalkCrossing, TimeUninterruptedFallsUsingGravityAndTheFallSpeedLimit)
+    {
+        EXPECT_FLOAT_EQ(freeFallSeconds(0.f), 0.f);
+        EXPECT_FLOAT_EQ(freeFallSeconds(Constants::GravityUnits / 2), 1.f);
+        const float maximum = -Constants::MaxFallSpeed;
+        const float time = maximum / Constants::GravityUnits;
+        const float length = maximum * time / 2;
+        EXPECT_NEAR(freeFallSeconds(length), time, 0.001f);
+        EXPECT_NEAR(freeFallSeconds(length + maximum), time + 1.f, 0.001f);
+        EXPECT_TRUE((CrossingEffect{ 1.f, 5.f }).covers(freeFallSeconds(1100.f)));
+    }
+
+    TEST(AutoWalkCrossing, WadingAroundASnagDoesNotReturnToTheSameBlockedTurn)
+    {
+        Crossing crossing;
+        auto& plan = crossing.mPlan;
+        plan.mWater = 800.f;
+        plan.mDepth = 250.f;
+        plan.mPath = { { 20, -4, -12 }, { 20, 18, -16 }, { 30, 190, -200 } };
+        const auto find = [&](bool direct) {
+            return swimDetour(
+                crossing, {}, 25.f,
+                [&](const auto& from, const auto& to) {
+                    return to.z() >= -16.f && (direct || from != osg::Vec3f() || to != plan.mPath[1]);
+                },
+                true);
+        };
+        crossing.mCommitted = true;
+        EXPECT_TRUE(find(true).empty());
+        crossing.mConfirmed = true;
+        const auto next = find(true);
+        ASSERT_EQ(next.size(), 2u);
+        EXPECT_EQ(next.front(), plan.mPath[1]);
+        EXPECT_EQ(next.back(), plan.mPath.back());
+        const auto around = find(false);
+        ASSERT_EQ(around.size(), 3u);
+        EXPECT_NE(around.front(), plan.mPath.front());
+        EXPECT_EQ(around[1], plan.mPath[1]);
+        EXPECT_EQ(around.back(), plan.mPath.back());
+        plan.mBankStep = true;
+        EXPECT_TRUE(find(true).empty());
+        plan.mBankStep = false;
+        plan.mPath.pop_front();
+        EXPECT_TRUE(find(true).empty());
     }
 
     TEST(AutoWalkCrossing, AShortStepAroundAShoalStaysInsideTheApprovedSwim)
@@ -3816,11 +4189,20 @@ namespace
         ASSERT_EQ(side.size(), plan.mPath.size() + 1);
         EXPECT_EQ(side.front().y(), 0.f);
         EXPECT_LT(side.front().x(), 0.f);
+        const auto stepBack = swimDetour(
+            crossing, {}, 25.f,
+            [&](const auto& from, const auto& to) {
+                return from == osg::Vec3f() ? to.y() < -25.f : to == plan.mPath.front();
+            },
+            true);
+        ASSERT_EQ(stepBack.size(), plan.mPath.size() + 1);
+        EXPECT_LT(stepBack.front().y(), -25.f);
+        EXPECT_EQ(stepBack[1], plan.mPath.front());
         EXPECT_TRUE(swimDetour(
             crossing, {}, 25.f, [](const auto& from, const auto&) { return from == osg::Vec3f(); }, true)
                         .empty()); // Cannot rejoin.
         plan.mEffects.mWaterBreathing = { 10.f, 4.f };
-        EXPECT_TRUE(find().empty());
+        EXPECT_FALSE(find().empty());
         plan.mEffects = {};
         // An occupied surface position can be bypassed, but the
         // next position (the start of the dive) must still be reached.
@@ -3865,7 +4247,7 @@ namespace
         EXPECT_TRUE(find().empty());
     }
 
-    TEST(AutoWalkCrossing, SwimCorrectionNeverSkipsLaunchLandingDiveOrTimedRisk)
+    TEST(AutoWalkCrossing, SwimCorrectionPreservesLaunchLandingAndDiveWithTimedBreathing)
     {
         Crossing crossing;
         auto& plan = crossing.mPlan;
@@ -3883,7 +4265,7 @@ namespace
         EXPECT_TRUE(find().empty());
         plan.mDepth = 0.f;
         plan.mEffects.mWaterBreathing = { 10.f, 4.f };
-        EXPECT_TRUE(find().empty());
+        EXPECT_FALSE(find().empty());
         plan.mEffects = {};
         plan.mPath = { { 0, 75, 0 } };
         EXPECT_TRUE(find().empty());
@@ -3967,8 +4349,8 @@ namespace
         plan.mDepth = 180;
         plan.mDiveTurns = 2;
         EXPECT_FLOAT_EQ(plan.diveDistance(), 820.f);
-        EXPECT_FALSE(hasDiveReserve(plan.diveDistance(), 100, 17, {}));
-        EXPECT_TRUE(hasDiveReserve(plan.diveDistance(), 100, 19, {}));
+        EXPECT_TRUE(estimateDive(10, plan.diveDistance() / 100, 17, {}, 3).shortOfAir());
+        EXPECT_FALSE(estimateDive(10, plan.diveDistance() / 100, 19, {}, 3).shortOfAir());
         plan.mPath.pop_front();
         plan.mStart = { 1000, 0, 0 };
         EXPECT_FLOAT_EQ(plan.diveDistance(), 820.f);
@@ -3987,16 +4369,318 @@ namespace
         EXPECT_FLOAT_EQ(plan.diveDistance(), 0.f);
     }
 
-    TEST(AutoWalkCrossing, ShortAndLongDivesNeedTimeToReturnToTheSurface)
+    TEST(AutoWalkDive, UsesOrdinaryBreathAfterProtectionExpires)
     {
-        EXPECT_FALSE(hasDiveReserve(200, 150, 3, {}));
-        EXPECT_TRUE(hasDiveReserve(200, 150, 20, {}));
-        EXPECT_FALSE(hasDiveReserve(200, 0, 20, { 1, 200 }));
-        EXPECT_FALSE(hasDiveReserve(200, 100, 6, {}));
-        EXPECT_TRUE(hasDiveReserve(200, 100, 3, { 1, 7 }));
-        EXPECT_FALSE(hasDiveReserve(200, 100, 3, { 1, 5 }));
-        EXPECT_FALSE(hasDiveReserve(200, 100, 3, { 1, 12 }, 11));
-        EXPECT_TRUE(hasDiveReserve(200, 100, 3, { 1, 14 }, 11));
+        const auto unprotected = estimateDive(65, 11, 20, {}, 3);
+        EXPECT_TRUE(unprotected.shortOfAir());
+        EXPECT_FLOAT_EQ(unprotected.mDamage, 0);
+        EXPECT_FLOAT_EQ(unprotected.mRoundTripDamage, 6);
+        const auto shortSpell = estimateDive(65, 11, 20, { 1, 10 }, 3);
+        EXPECT_FLOAT_EQ(shortSpell.mCoverage, 0);
+        EXPECT_FALSE(unprotected.worsened(shortSpell));
+        const auto partial = estimateDive(65, 11, 20, { 1, 70 }, 3);
+        EXPECT_FLOAT_EQ(partial.mCoverage, 5);
+        EXPECT_FALSE(partial.shortOfAir());
+        EXPECT_TRUE(unprotected.worsened(partial));
+        EXPECT_FALSE(estimateDive(65, 11, 20, { 1 }, 3).shortOfAir());
+        EXPECT_TRUE(estimateDive(0, 9, 20, {}, 3).shortOfAir());
+    }
+
+    TEST(AutoWalkDive, AnotherTargetUnderwaterIncludesTheClimbFromTheStartingDepth)
+    {
+        CrossingPlan plan;
+        plan.mStart = { 0, 0, -600 };
+        plan.mPath.emplace_back(0.f, 0.f, -900.f);
+        plan.mDepth = 900;
+        plan.mSubmergedStart = true;
+        EXPECT_FLOAT_EQ(plan.diveDistance(), 300.f);
+        const auto swim = estimateDive(0, plan.diveDistance() / 100, 10, {}, 3, 6);
+        EXPECT_EQ(swim.mSurface, 9);
+        EXPECT_EQ(swim.mDamage, 0);
+        EXPECT_EQ(swim.mRoundTripDamage, 6);
+        EXPECT_TRUE(swim.shortOfAir());
+        EXPECT_FALSE(estimateDive(0, 3, 10, {}, 3).shortOfAir());
+    }
+
+    TEST(AutoWalkDive, SeparatesOutboundDamageFromTheManualReturn)
+    {
+        const auto dive = estimateDive(12, 10, 3, { 1, 14 }, 4);
+        EXPECT_FLOAT_EQ(dive.mUnderwater, 10);
+        EXPECT_FLOAT_EQ(dive.mSurface, 10);
+        EXPECT_FLOAT_EQ(dive.mDamage, 20);
+        EXPECT_FLOAT_EQ(dive.mRoundTripDamage, 60);
+        EXPECT_FALSE(dive.worsened(dive));
+        EXPECT_TRUE(dive.worsened(estimateDive(12, 10, 3, { 1, 20 }, 4)));
+    }
+
+    TEST(AutoWalkCrossing, AcceptedDangerIsNotAConfirmationFailure)
+    {
+        CrossingPlan plan;
+        plan.mHealth = 20;
+        plan.mDrop = 1200;
+        plan.mDamage = 30;
+        plan.mLowFatigue = true;
+        plan.mInCombat = true;
+        EXPECT_TRUE(plan.sameCrossing(plan));
+        EXPECT_FALSE(plan.riskIncreased(plan));
+        plan.mDrop = 0;
+        plan.mTerrain = { "field" };
+        EXPECT_TRUE(plan.sameCrossing(plan));
+        plan.mTerrain.clear();
+        plan.mDamage = 0;
+        plan.mDive = estimateDive(5, 20, 3, {}, 3);
+        EXPECT_TRUE(plan.sameCrossing(plan));
+        EXPECT_FALSE(plan.riskIncreased(plan));
+    }
+
+    TEST(AutoWalkCrossing, ResumedWaterLandingStopsEvenWithNoSwimLeft)
+    {
+        CrossingPlan landing;
+        landing.mOneWay = true;
+        landing.mWater = 80.f;
+        EXPECT_TRUE(landing.endsInWater());
+        landing.mResume = true;
+        landing.mWater = 0.f;
+        EXPECT_TRUE(landing.endsInWater());
+        EXPECT_EQ(landing.riskName(), "open-water");
+        EXPECT_TRUE(landing.sameCrossing(landing));
+        auto through = landing;
+        through.mOneWay = false;
+        EXPECT_FALSE(through.endsInWater());
+        EXPECT_FALSE(landing.sameCrossing(through));
+        landing.mResume = false;
+        EXPECT_FALSE(landing.endsInWater());
+    }
+
+    TEST(AutoWalkCrossing, MeasuresOnlyExposedPartsOfTheRemainingPath)
+    {
+        const std::deque<osg::Vec3f> path{ { 80, 0, 0 }, { 80, 0, 0 }, { 80, 96, 0 } };
+        float edge = 48.f;
+        const auto exposed = [&](const osg::Vec3f& p) { return p.x() >= edge && p.y() <= 24.f; };
+        EXPECT_FLOAT_EQ(fieldExposure({ 0, 0, 0 }, path, exposed), 56.f);
+        // Draining queued input on the dry approach does not change exposure.
+        EXPECT_FLOAT_EQ(fieldExposure({ 5, 0, 0 }, path, exposed), 56.f);
+        edge = 16.f;
+        EXPECT_FLOAT_EQ(fieldExposure({ 5, 0, 0 }, path, exposed), 88.f);
+        // Already on the field. Count only the distance still ahead.
+        EXPECT_FLOAT_EQ(fieldExposure({ 53, 0, 0 }, path, exposed), 51.f);
+    }
+
+    TEST(AutoWalkCrossing, ReplacingTheFieldCancelsApprovalBeforeReplanningAtTheApproach)
+    {
+        Crossing crossing;
+        crossing.mPlan.mTerrain = { "first" };
+        crossing.mConfirmed = crossing.mAnnounced = crossing.mAtTakeoff = true;
+        const osg::Vec3f position(70, 0, 20);
+        crossing.replanFrom(nullptr, position);
+        EXPECT_TRUE(crossing.mPlan.atStart(nullptr, position));
+        EXPECT_TRUE(crossing.mReplanApproach);
+        EXPECT_FALSE(crossing.mConfirmed);
+        EXPECT_FALSE(crossing.mAnnounced);
+        EXPECT_FALSE(crossing.mAtTakeoff);
+        auto replacement = crossing.mPlan;
+        replacement.mStartsOnHazard = true;
+        EXPECT_TRUE(replacement.riskIncreased(crossing.mPlan));
+        EXPECT_FALSE(replacement.riskIncreased(replacement));
+        replacement.mStartsOnHazard = false;
+        replacement.mTerrain = { "second" };
+        EXPECT_EQ(crossing.mPlan.confirmationFailure(replacement), WalkBlockage::Type::TerrainChanged);
+    }
+
+    TEST(AutoWalkCrossing, ReconsidersNewExposureAndCumulativeDamage)
+    {
+        CrossingPlan approved;
+        approved.mHealth = 40;
+        approved.mDrop = 700;
+        approved.mDamage = 15;
+        approved.mFurther = { 2, 20 };
+        auto now = approved;
+        now.mHealth = 35;
+        EXPECT_TRUE(now.riskIncreased(approved));
+        EXPECT_TRUE(now.sameCrossing(now));
+        EXPECT_FALSE(approved.riskIncreased(now));
+        now = approved;
+        now.mInCombat = true;
+        EXPECT_TRUE(now.riskIncreased(approved));
+        now = approved;
+        now.mLowFatigue = true;
+        EXPECT_TRUE(now.riskIncreased(approved));
+        now = approved;
+        now.mHealth = 39;
+        EXPECT_FALSE(now.riskIncreased(approved));
+        now.mDive = estimateDive(10, 10, 18, {}, 3);
+        EXPECT_TRUE(now.riskIncreased(approved));
+    }
+
+    TEST(AutoWalkCrossing, DistinguishesPossibleDeathFromAnExpectedFatalImpactOrReturn)
+    {
+        using Risk = CrossingPlan::Risk;
+        CrossingPlan plan;
+        plan.mHealth = 25.f;
+        plan.mDamage = 30.f;
+        plan.mFallFactor = 0.7f;
+        EXPECT_EQ(plan.risk(), Risk::MayDie);
+        auto tired = plan;
+        tired.mFallFactor = 0.85f;
+        EXPECT_EQ(tired.risk(), Risk::FatalCrossing);
+        EXPECT_TRUE(tired.riskIncreased(plan));
+        plan.mFurther = { 1, 10.f };
+        EXPECT_EQ(plan.risk(), Risk::FatalSeries);
+        plan.mFurther = {};
+        plan.mTerrain = { "field" };
+        EXPECT_EQ(plan.risk(), Risk::FatalCrossing);
+
+        plan.mTerrain.clear();
+        plan.mDamage = 0.f;
+        plan.mDive = estimateDive(0, 10, 9, {}, 3);
+        EXPECT_EQ(plan.risk(), Risk::FatalReturn);
+        plan.mHealth = 3.f;
+        EXPECT_EQ(plan.risk(), Risk::FatalDive);
+    }
+
+    TEST(AutoWalkCrossing, DelayCanExposeALaterFallWhileTheFirstIsStillProtected)
+    {
+        CrossingPlan offered;
+        offered.mHealth = 8.f;
+        offered.mSeconds = offered.mDescentSeconds = 6.f;
+        offered.mEffects.mSlowFall = { 1.f, 24.f };
+        offered.mFurther = { 2, 20.f };
+        offered.mLaterFalls = { { 6.f, 9.f, 3.f }, { 13.f, 11.f, 4.f } };
+        offered.refreshLaterFalls();
+        EXPECT_FLOAT_EQ(offered.mFurther.mDamage, 0.f);
+
+        auto delayed = offered;
+        delayed.mSeconds = delayed.mDescentSeconds = 4.f;
+        delayed.mEffects.mSlowFall.mSeconds = 12.f;
+        delayed.refreshLaterFalls();
+        EXPECT_FLOAT_EQ(delayed.mFurther.mDamage, 11.f);
+        EXPECT_EQ(delayed.risk(), CrossingPlan::Risk::FatalSeries);
+        EXPECT_TRUE(delayed.riskIncreased(offered));
+
+        auto rechecked = delayed;
+        rechecked.mEffects.mSlowFall.mSeconds = 11.f;
+        rechecked.refreshLaterFalls();
+        EXPECT_FALSE(rechecked.riskIncreased(delayed));
+        rechecked.mEffects.mSlowFall = {};
+        rechecked.mEffects.mJump = { 100.f, 12.f };
+        rechecked.refreshLaterFalls();
+        EXPECT_FLOAT_EQ(rechecked.mFurther.mDamage, 14.f);
+        rechecked.mEffects.mLevitate = { 10.f, 30.f };
+        rechecked.refreshLaterFalls();
+        EXPECT_FLOAT_EQ(rechecked.mFurther.mDamage, 0.f);
+    }
+
+    TEST(AutoWalkCrossing, FractionalHealthBelowOneIsFatalButOnePointSurvives)
+    {
+        using Risk = CrossingPlan::Risk;
+        CrossingPlan plan;
+        plan.mHealth = 10.f;
+        plan.mDamage = 9.f;
+        EXPECT_EQ(plan.risk(), Risk::MayDie);
+        plan.mDamage += 0.1f;
+        EXPECT_EQ(plan.risk(), Risk::FatalCrossing);
+        plan.mDamage = 5.f;
+        plan.mFurther = { 1, 4.5f };
+        EXPECT_EQ(plan.risk(), Risk::FatalSeries);
+        plan.mFurther = {};
+        plan.mDive = estimateDive(0, 3, 4.5f, {}, 3);
+        EXPECT_EQ(plan.risk(), Risk::FatalReturn);
+        EXPECT_TRUE(plan.sameCrossing(plan));
+    }
+
+    TEST(AutoWalkCrossing, IdentifiesAcceptedDiveRiskEvenWhenTheDamageEstimateIsSurvivable)
+    {
+        CrossingPlan plan;
+        plan.mHealth = 30.f;
+        plan.mDive = estimateDive(60, 11, 20, {}, 3);
+        EXPECT_EQ(plan.riskName(), "later-dive-risk");
+        plan.mDepth = 500.f;
+        EXPECT_EQ(plan.riskName(), "drowning-risk");
+        plan.mHealth = 6.f;
+        EXPECT_EQ(plan.riskName(), "fatal-return");
+    }
+
+    TEST(AutoWalkCrossing, AnUnknownTerrainRateWarnsAndStillAllowsTheSameChoice)
+    {
+        CrossingPlan plan;
+        plan.mTerrain = { "field" };
+        plan.mHealth = 30.f;
+        plan.mDamage = 4.f;
+        auto variable = plan;
+        variable.mUnknownRate = true;
+        variable.mDamage = 0.f;
+        EXPECT_EQ(variable.risk(), CrossingPlan::Risk::MayDie);
+        EXPECT_TRUE(variable.riskIncreased(plan));
+        EXPECT_EQ(plan.confirmationFailure(variable), WalkBlockage::Type::RiskChanged);
+        EXPECT_TRUE(variable.sameCrossing(variable));
+    }
+
+    TEST(AutoWalkCrossing, AdjacentHazardsRequireConsentForEverySurfaceInTheField)
+    {
+        CrossingPlan plan;
+        plan.mTerrain = { "Lava" };
+        plan.mHealth = 20.f;
+        plan.mDamage = 30.f;
+        EXPECT_EQ(plan.risk(), CrossingPlan::Risk::FatalCrossing);
+        auto mixed = plan;
+        mixed.mTerrain.push_back("Acid");
+        EXPECT_EQ(plan.confirmationFailure(mixed), WalkBlockage::Type::TerrainChanged);
+        mixed.mUnknownRate = true;
+        EXPECT_EQ(mixed.risk(), CrossingPlan::Risk::MayDie);
+        EXPECT_TRUE(mixed.sameCrossing(mixed));
+    }
+
+    TEST(AutoWalkCrossing, OneWayLandingAddsContinuingContactToTheFall)
+    {
+        using Risk = CrossingPlan::Risk;
+        CrossingPlan plan;
+        plan.mOneWay = true;
+        plan.mHealth = 30.f;
+        plan.mDrop = 900.f;
+        plan.mDamage = 20.f;
+        plan.mFallFactor = 0.7f;
+        auto exposed = plan;
+        exposed.mTerrain = { "contact hazard" };
+        exposed.mStopDamagePerSecond = 15.f;
+        EXPECT_FALSE(exposed.crossesField());
+        EXPECT_EQ(exposed.risk(), Risk::MayDie);
+        EXPECT_TRUE(exposed.riskIncreased(plan));
+        EXPECT_EQ(plan.confirmationFailure(exposed), WalkBlockage::Type::RiskChanged);
+        EXPECT_TRUE(exposed.sameCrossing(exposed));
+        exposed.mStopDamagePerSecond = 16.f;
+        EXPECT_EQ(exposed.risk(), Risk::FatalContact);
+        exposed.mHealth = 10.f;
+        EXPECT_EQ(exposed.risk(), Risk::FatalCrossing);
+        exposed.mDrop = 0.f;
+        EXPECT_TRUE(exposed.crossesField());
+    }
+
+    TEST(AutoWalkCrossing, FlightExpiryKeepsOnlyTheRemainingSurveyedRoute)
+    {
+        Crossing state;
+        auto& plan = state.mPlan;
+        const osg::Vec3f landing(0, 170, -120), bank(20, 600, 4);
+        plan.mSurfacePath = { landing, bank };
+        plan.mPath = { { 0, 0, 450 }, { 0, 170, 450 }, { 0, 170, 8 }, { 20, 600, 8 } };
+        plan.mWater = 430;
+        plan.mDrop = 400;
+        state.mTakeoff.set(0, 0, 400);
+        EXPECT_FALSE(state.withinDescent({ 0, 80, 120 }, 20));
+        state.mCommitted = true;
+        EXPECT_TRUE(state.withinDescent({ 0, 80, 120 }, 20));
+        EXPECT_FALSE(state.withinDescent({ 80, 80, 120 }, 20));
+        EXPECT_FALSE(state.withinDescent({ 0, 150, -300 }, 20));
+
+        auto later = plan;
+        plan.mPath.pop_front();
+        plan.endFlight();
+        ASSERT_EQ(plan.mPath.size(), 2u);
+        EXPECT_EQ(plan.mPath.front(), landing);
+        EXPECT_EQ(plan.mPath.back(), bank);
+        later.mPath = { later.mPath.back() };
+        later.endFlight();
+        ASSERT_EQ(later.mPath.size(), 1u);
+        EXPECT_EQ(later.mPath.front(), bank);
     }
 
     TEST(AutoWalkCrossing, StandingJumpIncludesGroundOffsetAndTimeToReachTheSill)
@@ -4216,6 +4900,37 @@ namespace
         EXPECT_FALSE(jump());
     }
 
+    TEST(AutoWalkCrossing, IncludingLandingContactNeverRelaxesTheGapOrTakeoffChecks)
+    {
+        Waterfront world;
+        const WalkSurface dry{ world, { 22, 22, 65 }, [](const auto&) { return false; } };
+        world.mGapEnd = 152.f;
+        unsigned samples = 0;
+        const auto approve = [&](const auto& p) {
+            EXPECT_GE(p.y(), world.mGapEnd);
+            ++samples;
+            return true;
+        };
+        const auto jump = [&]() { return gapLanding(dry, {}, { 0, 1, 0 }, 320.f, 120.f, approve); };
+        ASSERT_TRUE(jump());
+        EXPECT_GT(samples, 0u);
+        EXPECT_FALSE(gapLanding(dry, {}, { 0, 1, 0 }, 320.f, 120.f, [](const auto&) { return false; }));
+        world.mPanel = true;
+        EXPECT_FALSE(jump());
+        world.mPanel = false;
+        world.mGapEnd = 400.f;
+        EXPECT_FALSE(jump());
+
+        CrossingPlan plan;
+        plan.mOneWay = true;
+        plan.mGap = 96.f;
+        plan.mTerrain.push_back("contact");
+        plan.mStopDamagePerSecond = 20.f;
+        plan.mHealth = 4.f;
+        EXPECT_FALSE(plan.crossesField());
+        EXPECT_EQ(plan.risk(), CrossingPlan::Risk::FatalContact);
+    }
+
     TEST(AutoWalkCrossing, ConfirmationNeedsTheOriginalFootingAndReportsWhichCheckFailed)
     {
         CrossingPlan plan;
@@ -4275,7 +4990,7 @@ namespace
         changed.mGap = 60;
         EXPECT_FALSE(plan.sameCrossing(changed));
         changed = plan;
-        changed.mTerrain = "Fire";
+        changed.mTerrain = { "Fire" };
         EXPECT_FALSE(plan.sameCrossing(changed));
         plan.mTerrain = changed.mTerrain;
         plan.mTerrainObjects = { { 1, 0 } };
@@ -4305,7 +5020,7 @@ namespace
         other.mSill = 34;
         EXPECT_EQ(plan.confirmationFailure(other), Reason::TakeoffChanged);
         other = plan;
-        other.mTerrain = "Fire";
+        other.mTerrain = { "Fire" };
         EXPECT_EQ(plan.confirmationFailure(other), Reason::TerrainChanged);
         other = plan;
         other.mDamage = 10;
@@ -4441,8 +5156,8 @@ namespace
 
     TEST(AutoWalkCrossing, DelaysDoNotReduceTheProtectionNeededBeyondTheLip)
     {
-        for (auto member : { &CrossingEffects::mSlowFall, &CrossingEffects::mLevitate,
-                 &CrossingEffects::mWaterBreathing, &CrossingEffects::mWaterWalking, &CrossingEffects::mJump })
+        for (auto member : { &CrossingEffects::mSlowFall, &CrossingEffects::mLevitate, &CrossingEffects::mWaterWalking,
+                 &CrossingEffects::mJump })
         {
             CrossingEffects original;
             original.*member = { 1.f, 12.f };
@@ -4450,10 +5165,37 @@ namespace
             (now.*member).mSeconds = 0.5f;
             EXPECT_TRUE(original.lostProtection(now, 10.f, 9.f, 4.f, 3.f));
             (now.*member).mSeconds = 4.f;
-            EXPECT_EQ(original.lostProtection(now, 10.f, 9.f, 4.f, 3.f), member != &CrossingEffects::mSlowFall);
+            EXPECT_EQ(original.lostProtection(now, 10.f, 9.f, 4.f, 3.f),
+                member != &CrossingEffects::mSlowFall && member != &CrossingEffects::mJump);
             (now.*member).mSeconds = 5.f;
             EXPECT_FALSE(original.lostProtection(now, 10.f, 9.f, 4.f, 3.f));
         }
+    }
+
+    TEST(AutoWalkCrossing, LosingFallProtectionDoesNotAddDangerToALevelSwim)
+    {
+        CrossingEffects spells;
+        spells.mSlowFall = { 1.f, 40.f };
+        spells.mJump = { 10.f, 40.f };
+        EXPECT_FALSE(spells.lostProtection({}, 30, 0, 20, 0));
+        EXPECT_TRUE(spells.lostProtection({}, 30, 10, 20, 5));
+    }
+
+    TEST(AutoWalkCrossing, ADisclosedExpiryNeedsAnotherDecisionOnlyWhenTheDangerChanges)
+    {
+        CrossingPlan plan;
+        plan.mDescentSeconds = 12.f;
+        plan.mSeconds = 60.f;
+        plan.mEffects.mSlowFall = { 1.f, 4.f };
+        plan.mEffects.mJump = { 50.f, 3.f };
+        plan.mEffects.mWaterBreathing = { 1.f, 18.f };
+        plan.mDive = estimateDive(45, 15, 20, plan.mEffects.mWaterBreathing, 3);
+        auto now = plan;
+        now.mEffects = {};
+        EXPECT_FALSE(plan.mEffects.lostProtection(now.mEffects, 60.f, 12.f, 40.f, 10.f));
+        EXPECT_TRUE(plan.sameCrossing(now));
+        now.mDive = estimateDive(45, 15, 10, {}, 3);
+        EXPECT_EQ(plan.confirmationFailure(now), WalkBlockage::Type::RiskChanged);
     }
 
     TEST(AutoWalkCrossing, ASpellMustStillCoverTheCrossingWhenConfirmed)

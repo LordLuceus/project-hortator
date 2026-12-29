@@ -131,7 +131,9 @@ swim and positive fatigue on reaching land. Check `min_swim_fatigue`,
 Always Run can drain fatigue after the player is back on land.
 The summary also records starting and minimum health, jump inputs and landings.
 The safety monitor logs each transition into swimming depth as
-`Collision swimming`, even between samples. The
+`Collision swimming`. The engine also records a trace sample whenever swimming or
+submersion changes. A brief swim at a shallow bank can begin and end between the
+usual ground samples, even while the player’s feet touch the bottom. The
 [crossing and exploration checks](../EXPLORATION.md#checking-permission-to-swim)
 compare these entries with the player's decisions. Some collision tests
 put the player in water deliberately to check recovery.
@@ -160,6 +162,8 @@ python scripts/autowalk/collision/run.py --cases sadrith-hazard vivec-hazard sad
 ```
 
 The two Vivec decks use crates over deep water. After planning, the fixture adds a raised lip.
+It rises 37 units in the centre and 40 at the sides to keep a sidestep along a crate seam
+from bypassing the jump check.
 A downward cast checks the surface ahead. All three routes must engage step-charge recovery at the lip.
 On the longer deck the trace must show a single jump, a running takeoff and a landing on the
 raised surface. The `vivec-charge-turn` variant rotates the player during the reverse. It must

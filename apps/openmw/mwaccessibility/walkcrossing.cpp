@@ -87,7 +87,7 @@ namespace MWAccessibility
     // -- a strong character survives a fall a weak one wouldn't, and we respect
     // that instead of arresting on a fixed distance. Returns 0 below the
     // damage-onset distance.
-    float predictFallDamage(const MWWorld::Ptr& player, float fallHeight)
+    float predictFallDamage(const MWWorld::Ptr& player, float fallHeight, bool includeJump)
     {
         const MWWorld::Store<ESM::GameSetting>& store
             = MWBase::Environment::get().getWorld()->getStore().get<ESM::GameSetting>();
@@ -96,11 +96,8 @@ namespace MWAccessibility
             return 0.0f;
 
         const float acrobaticsSkill = player.getClass().getSkill(player, ESM::Skill::Acrobatics);
-        const float jumpSpellBonus = player.getClass()
-                                         .getCreatureStats(player)
-                                         .getMagicEffects()
-                                         .getOrDefault(ESM::MagicEffect::Jump)
-                                         .getMagnitude();
+        const auto& effects = player.getClass().getCreatureStats(player).getMagicEffects();
+        const float jumpSpellBonus = includeJump ? effects.getOrDefault(ESM::MagicEffect::Jump).getMagnitude() : 0.f;
         const float fallAcroBase = store.find("fFallAcroBase")->mValue.getFloat();
         const float fallAcroMult = store.find("fFallAcroMult")->mValue.getFloat();
         const float fallDistanceBase = store.find("fFallDistanceBase")->mValue.getFloat();
@@ -233,6 +230,50 @@ namespace MWAccessibility
         {
             return checkFootprint(surface, p, [](const auto&, const auto&) { return true; });
         }
+
+        void includeContact(CrossingPlan& plan, const HazardObject& hazard, const ESM::RefNum& ref, float& rate)
+        {
+            auto& names = plan.mTerrain;
+            if (std::find(names.begin(), names.end(), hazard.mName) == names.end())
+                names.push_back(hazard.mName);
+            auto& refs = plan.mTerrainObjects;
+            if (ref.isSet() && std::find(refs.begin(), refs.end(), ref) == refs.end())
+                refs.push_back(ref);
+            plan.mUnknownRate |= hazard.mDamagePerSecond <= 0.f;
+            rate = std::max(rate, hazard.mDamagePerSecond);
+        }
+
+        // A one-way jump or drop may end on a damaging surface. Track
+        // the tiles under the landing separately from the impact.
+        bool checkLandingContact(const WalkSurface& surface, const osg::Vec3f& point, CrossingPlan& plan)
+        {
+            if (!plan.mOneWay)
+                return terrainAt(surface, point).mContact == HazardContact::None;
+            return !checkFootprint(surface, point, [&](const HazardObject& hazard, const ESM::RefNum& ref) {
+                float rate = plan.mStopDamagePerSecond.value_or(0.f);
+                includeContact(plan, hazard, ref, rate);
+                plan.mStopDamagePerSecond = rate;
+                return false;
+            });
+        }
+
+        void updateLandingContact(CrossingPlan& plan, CrossingPlan& landing)
+        {
+            plan.mTerrain = std::move(landing.mTerrain);
+            plan.mTerrainObjects = std::move(landing.mTerrainObjects);
+            plan.mStopDamagePerSecond = landing.mStopDamagePerSecond;
+            plan.mUnknownRate = landing.mUnknownRate;
+            if (plan.mStopDamagePerSecond)
+            {
+                // A new hazard on the landing invalidates the continuation
+                // beyond it. Offer the checked launch and landing alone.
+                plan.mOneWay = true;
+                plan.mFurther = {};
+                plan.mLaterFalls.clear();
+                plan.mDropsToWater = false;
+                plan.mDive = {};
+            }
+        }
     }
 
     std::optional<WalkContact> hazardAhead(const WalkSurface& surface, const osg::Vec3f& start,
@@ -262,6 +303,38 @@ namespace MWAccessibility
         return {};
     }
 
+    float fieldExposure(const osg::Vec3f& start, const std::deque<osg::Vec3f>& path, const WalkReach& contact)
+    {
+        // Anchor samples to each fixed waypoint. Stopping a little short
+        // on the approach must not shift all the samples across the field.
+        constexpr float step = 8.f;
+        float span = 0.f;
+        auto from = start;
+        for (const auto& to : path)
+        {
+            auto backwards = from - to;
+            const float length = backwards.normalize();
+            const int count = static_cast<int>(std::ceil(length / step));
+            for (int i = 0; i < count; ++i)
+            {
+                const float offset = i * step;
+                const float width = std::min(step, length - offset);
+                if (contact(to + backwards * (offset + width * 0.5f)))
+                    span += width;
+            }
+            from = to;
+        }
+        return span;
+    }
+
+    static void estimateField(
+        const WalkSurface& surface, const osg::Vec3f& start, CrossingPlan& plan, float speed, float damagePerSecond)
+    {
+        plan.mSpan = fieldExposure(start, plan.mPath, [&](const osg::Vec3f& p) { return onHazard(surface, p); });
+        plan.mSeconds = (plan.mSpan + 2 * std::max(surface.mHalf.x(), surface.mHalf.y())) / speed;
+        plan.mDamage = damagePerSecond * plan.mSeconds;
+    }
+
     static TerrainRoute terrainFrom(const MWWorld::Ptr& player, const WalkSurface& surface, const osg::Vec3f& start,
         const std::deque<osg::Vec3f>& path, CrossingPlan& plan, bool tryDetour)
     {
@@ -278,9 +351,40 @@ namespace MWAccessibility
 
         // Find the first continuous field and a safe place to stop just
         // beyond it. Use the same bounded dry detour as ordinary recovery.
+        std::optional<osg::Vec3f> approachEnd;
         auto from = start;
         float clear = 0.f;
         float damage = 0.f;
+        const auto finish = [&] {
+            const auto& cls = player.getClass();
+            if (cls.getWalkSpeed(player) <= 0.f || cls.getMaxSpeed(player) <= 0.f)
+                return TerrainRoute::Unsafe;
+            // A straight route might have no turn between here and a
+            // distant field. Recheck at the field, not at the start of
+            // the walk. Keep the original entry for a possible detour.
+            if (approachEnd)
+            {
+                const auto& last = plan.mApproach.empty() ? start : plan.mApproach.back();
+                if (const auto floor = surface.follow(last, *approachEnd); floor && !onHazard(around, *floor))
+                    plan.mApproach.push_back(*floor);
+            }
+            // Keep the entire footprint clear while stopping for a new
+            // decision. Preserve close turns on the checked path itself.
+            while (!plan.mApproach.empty() && onHazard(around, plan.mApproach.back()))
+            {
+                plan.mPath.push_front(plan.mApproach.back());
+                plan.mApproach.pop_back();
+            }
+            auto prev = plan.mApproach.empty() ? start : plan.mApproach.back();
+            estimateField(surface, prev, plan, cls.getWalkSpeed(player), damage);
+            for (const auto& next : plan.mPath)
+            {
+                if (!surface.connects(prev, next))
+                    return TerrainRoute::Unsafe;
+                prev = next;
+            }
+            return TerrainRoute::Offer;
+        };
         for (auto it = path.begin(); it != path.end(); ++it)
         {
             const auto delta = *it - from;
@@ -289,28 +393,21 @@ namespace MWAccessibility
             {
                 const auto point = from + delta * (static_cast<float>(i) / count);
                 bool contact = false;
-                const bool mixed
-                    = checkFootprint(surface, point, [&](const HazardObject& hazard, const ESM::RefNum& ref) {
-                          if (plan.mTerrain.empty())
-                          {
-                              plan.mTerrain = hazard.mName;
-                              plan.mStart = start;
-                              plan.mGoal = path.back();
-                              plan.mCell = player.getCell();
-                              plan.mEffects = crossingEffects(player);
-                          }
-                          if (plan.mTerrain != hazard.mName)
-                              return true;
-                          if (ref.isSet()
-                              && std::find(plan.mTerrainObjects.begin(), plan.mTerrainObjects.end(), ref)
-                                  == plan.mTerrainObjects.end())
-                              plan.mTerrainObjects.push_back(ref);
-                          contact = true;
-                          damage = std::max(damage, hazard.mDamagePerSecond);
-                          return false;
-                      });
-                if (mixed)
-                    return TerrainRoute::Unsafe;
+                checkFootprint(surface, point, [&](const HazardObject& hazard, const ESM::RefNum& ref) {
+                    if (plan.mTerrain.empty())
+                    {
+                        auto heading = point - from;
+                        if (heading.normalize() > 2 * radius + CrossingPlan::sApproachTolerance)
+                            approachEnd = point - heading * (2 * radius);
+                        plan.mStart = start;
+                        plan.mGoal = path.back();
+                        plan.mCell = player.getCell();
+                        plan.mEffects = crossingEffects(player);
+                    }
+                    contact = true;
+                    includeContact(plan, hazard, ref, damage);
+                    return false;
+                });
                 if (contact)
                 {
                     clear = 0.f;
@@ -336,27 +433,21 @@ namespace MWAccessibility
                     plan.mApproach.insert(plan.mApproach.end(), it, path.end());
                     return TerrainRoute::Detour;
                 }
-                const auto& cls = player.getClass();
-                if (cls.getWalkSpeed(player) <= 0.f || cls.getMaxSpeed(player) <= 0.f)
-                    return TerrainRoute::Unsafe;
-                plan.mSeconds = (plan.mSpan + radius * 2) / cls.getWalkSpeed(player);
-                plan.mDamage = damage * plan.mSeconds;
-                if (plan.mDamage >= cls.getCreatureStats(player).getHealth().getCurrent())
-                    return TerrainRoute::Unsafe;
                 plan.mPath.push_back(point);
-                auto prev = entry;
-                for (const auto& next : plan.mPath)
-                {
-                    if (!surface.connects(prev, next))
-                        return TerrainRoute::Unsafe;
-                    prev = next;
-                }
-                return TerrainRoute::Offer;
+                return finish();
             }
             (plan.mTerrain.empty() ? plan.mApproach : plan.mPath).push_back(*it);
             from = *it;
         }
-        return plan.mTerrain.empty() ? TerrainRoute::Clear : TerrainRoute::Unsafe;
+        if (plan.mTerrain.empty())
+            return TerrainRoute::Clear;
+        // A direct request can end on the field. Check the stopping
+        // footprint and every step, even if no safe exit is in reach.
+        if (!plan.mOneWay || plan.mPath.empty() || clear > 0.f
+            || !surface.canLandFrom(plan.mPath.back(), plan.mPath.back()))
+            return TerrainRoute::Unsafe;
+        plan.mStopDamagePerSecond = damage;
+        return finish();
     }
 
     TerrainRoute checkTerrain(const MWWorld::Ptr& player, const std::deque<osg::Vec3f>& path, CrossingPlan& plan)
@@ -366,8 +457,32 @@ namespace MWAccessibility
             player, walkSurface(world, player), player.getRefData().getPosition().asVec3(), path, plan, true);
     }
 
-    std::optional<GapLanding> gapLanding(
-        const WalkSurface& surface, const osg::Vec3f& start, const osg::Vec3f& dir, float jump, float airSpeed)
+    std::optional<CrossingPlan> recheckField(const MWWorld::Ptr& player, const CrossingPlan& offered)
+    {
+        // The new path avoids the field. Recheck the previously sampled
+        // line, including every step of its approach, against the current geometry.
+        if (offered.mOnwardGuide.empty())
+            return {};
+        const auto land = walkSurface(*MWBase::Environment::get().getWorld(), player);
+        auto from = player.getRefData().getPosition().asVec3();
+        CrossingPlan through;
+        if (terrainFrom(player, land, from, offered.mOnwardGuide, through, false) != TerrainRoute::Offer
+            || !offered.sameCrossing(through))
+            return {};
+        for (const auto& to : through.mApproach)
+        {
+            const auto floor = land.follow(from, to);
+            if (!floor)
+                return {};
+            from = *floor;
+        }
+        through.mOnwardGuide = offered.mOnwardGuide;
+        through.mWalkAround = true;
+        return through;
+    }
+
+    std::optional<GapLanding> gapLanding(const WalkSurface& surface, const osg::Vec3f& start, const osg::Vec3f& dir,
+        float jump, float airSpeed, const WalkReach& checkLanding)
     {
         // CharacterController splits the launch between forward and up.
         // Leave margin for the first frame without air control, fatigue,
@@ -412,7 +527,10 @@ namespace MWAccessibility
             for (float offset : { -radius, 0.f, radius })
             {
                 const auto floor = surface.step(start, p + side * offset, false);
-                if (!floor || std::abs(floor->z() - start.z()) > 4.f || onHazard(surface, *floor))
+                if (!floor || std::abs(floor->z() - start.z()) > 4.f)
+                    return std::nullopt;
+                // The launch itself must always be free of hazards.
+                if (last > 0.f && checkLanding ? !checkLanding(*floor) : onHazard(surface, *floor))
                     return std::nullopt;
             }
         }
@@ -421,8 +539,8 @@ namespace MWAccessibility
         return GapLanding{ last - first, end };
     }
 
-    std::optional<GapLanding> playerGap(
-        const MWWorld::Ptr& player, const WalkSurface& surface, const osg::Vec3f& start, const osg::Vec3f& dir)
+    static std::optional<GapLanding> playerGap(const MWWorld::Ptr& player, const WalkSurface& surface,
+        const osg::Vec3f& start, const osg::Vec3f& dir, CrossingPlan* contact = nullptr)
     {
         const auto& world = *MWBase::Environment::get().getWorld();
         const auto& cls = player.getClass();
@@ -430,7 +548,15 @@ namespace MWAccessibility
         if (world.isSlowFalling(player) || world.isFlying(player) || world.isSwimming(player)
             || stats.getStance(MWMechanics::CreatureStats::Stance_Sneak))
             return std::nullopt;
-        return gapLanding(surface, start, dir, cls.getJump(player), jumpAirSpeed(player));
+        if (!contact)
+            return gapLanding(surface, start, dir, cls.getJump(player), jumpAirSpeed(player));
+        CrossingPlan landing;
+        landing.mOneWay = true;
+        const auto gap = gapLanding(surface, start, dir, cls.getJump(player), jumpAirSpeed(player),
+            [&](const auto& p) { return checkLandingContact(surface, p, landing); });
+        if (gap)
+            updateLandingContact(*contact, landing);
+        return gap;
     }
 
     std::optional<osg::Vec3f> takeoffFooting(const WalkSurface& surface, const osg::Vec3f& edge, const osg::Vec3f& lip)
@@ -502,14 +628,111 @@ namespace MWAccessibility
         constexpr float jumpMargin = 2.f;
     }
 
-    bool hasDiveReserve(float distance, float speed, float breath, const CrossingEffect& breathing, float toTarget)
+    DiveEstimate estimateDive(float toDive, float underwater, float breath, const CrossingEffect& breathing,
+        float damagePerSecond, float ascent)
     {
-        if (speed <= 0.f)
-            return false;
-        // Count the underwater leg in both directions. The time to the
-        // target already includes the approach and the first dive.
-        const float seconds = distance / speed;
-        return breath > 2.f + 2 * seconds || breathing.covers(std::max(toTarget, 2.f + seconds) + seconds);
+        // updateDrowning resets ordinary breath on every protected frame.
+        // Only spell time left at submersion buys extra time underwater.
+        const float coverage = breathing.active() ? std::max(0.f, breathing.mSeconds - toDive) : 0.f;
+        const float air = coverage + breath;
+        const auto damage = [&](float seconds) { return std::max(0.f, seconds - air) * damagePerSecond; };
+        const float surface = underwater + ascent;
+        return { toDive, underwater, surface, breath, coverage, damage(underwater), damage(underwater + surface) };
+    }
+
+    bool DiveEstimate::worsened(const DiveEstimate& before) const
+    {
+        return (shortOfAir() && !before.shortOfAir()) || (mDamage > 0.f && before.mDamage == 0.f)
+            || mDamage > before.mDamage + 1.f || mRoundTripDamage > before.mRoundTripDamage + 1.f;
+    }
+
+    CrossingPlan::Risk CrossingPlan::risk() const
+    {
+        if (mHealth < 1.f)
+            return Risk::None;
+        // CreatureStats::setDynamic marks the actor dead as soon as
+        // health drops below one, including a positive fraction.
+        const auto fatal = [&](float loss) { return mHealth - loss < 1.f; };
+        // A known tile's rate cannot be applied to an adjoining field
+        // whose script supplies the loss at runtime.
+        const float damage = crossesField() ? (mUnknownRate ? 0.f : mDamage) : mDamage * mFallFactor;
+        if (fatal(damage))
+            return Risk::FatalCrossing;
+        if (mStopDamagePerSecond && !mUnknownRate && fatal(damage + *mStopDamagePerSecond))
+            return Risk::FatalContact;
+        const float total = damage + mFurther.mDamage * mFallFactor;
+        if (fatal(total))
+            return Risk::FatalSeries;
+        if (fatal(total + mDive.mDamage))
+            return Risk::FatalDive;
+        if (fatal(total + mDive.mRoundTripDamage))
+            return Risk::FatalReturn;
+        return mUnknownRate || mDamage + mFurther.mDamage >= mHealth * 0.5f ? Risk::MayDie : Risk::None;
+    }
+
+    std::string_view CrossingPlan::riskName() const
+    {
+        switch (risk())
+        {
+            case Risk::None:
+                if (mDive.shortOfAir())
+                    return mDepth > 0.f ? "drowning-risk" : "later-dive-risk";
+                if (mStopDamagePerSecond)
+                    return "continued-contact";
+                if (endsInWater())
+                    return "open-water";
+                if (mLowFatigue)
+                    return "exhaustion";
+                if (mInCombat)
+                    return "combat";
+                return "no-fatal-estimate";
+            case Risk::MayDie:
+                return "may-die";
+            case Risk::FatalReturn:
+                return "fatal-return";
+            case Risk::FatalDive:
+                return "fatal-dive";
+            case Risk::FatalSeries:
+                return "fatal-series";
+            case Risk::FatalContact:
+                return "fatal-contact";
+            case Risk::FatalCrossing:
+                return crossesField() ? "fatal-terrain" : "fatal-fall";
+        }
+        return "unknown";
+    }
+
+    void CrossingPlan::refreshLaterFalls()
+    {
+        if (mLaterFalls.empty() || mLaterFalls.size() != mFurther.mCount)
+            return;
+        mFurther.mDamage = 0.f;
+        for (const auto& later : mLaterFalls)
+        {
+            const float impact = mSeconds + later.mAfterLanding;
+            if (!mEffects.mSlowFall.covers(impact) && !mEffects.mLevitate.covers(impact))
+                mFurther.mDamage += mEffects.mJump.covers(impact) ? later.mJumpDamage : later.mDamage;
+        }
+    }
+
+    bool CrossingPlan::riskIncreased(const CrossingPlan& before) const
+    {
+        return risk() > before.risk() || mDamage > before.mDamage + 0.1f || (mUnknownRate && !before.mUnknownRate)
+            || (mStopDamagePerSecond
+                && (mStopDamagePerSecond > before.mStopDamagePerSecond || mTerrain != before.mTerrain
+                    || mTerrainObjects != before.mTerrainObjects))
+            || mFurther.mDamage > before.mFurther.mDamage + 0.1f || mDive.worsened(before.mDive)
+            || (mStartsOnHazard && !before.mStartsOnHazard) || (mLowFatigue && !before.mLowFatigue)
+            || (mInCombat && !before.mInCombat);
+    }
+
+    float freeFallSeconds(float height)
+    {
+        constexpr float speedLimit = -Constants::MaxFallSpeed;
+        constexpr float accelerationDistance = speedLimit * speedLimit / (2 * Constants::GravityUnits);
+        if (height <= accelerationDistance)
+            return std::sqrt(2 * std::max(0.f, height) / Constants::GravityUnits);
+        return speedLimit / Constants::GravityUnits + (height - accelerationDistance) / speedLimit;
     }
 
     float sillReach(float jump)
@@ -668,11 +891,12 @@ namespace MWAccessibility
     bool CrossingEffects::lostProtection(const CrossingEffects& now, float seconds, float descent, float remaining,
         float toLanding) const
     {
+        // Water Breathing is accounted for by DiveEstimate together with
+        // ordinary breath. Losing it on land alone does not add danger.
         return (descent > 0.f && mSlowFall.covers(descent) && !now.mSlowFall.covers(toLanding))
             || (mLevitate.covers(seconds) && !now.mLevitate.covers(remaining))
             || (mWaterWalking.covers(seconds) && !now.mWaterWalking.covers(remaining))
-            || (mWaterBreathing.covers(seconds) && !now.mWaterBreathing.covers(remaining))
-            || (mJump.covers(seconds) && !now.mJump.covers(remaining));
+            || (descent > 0.f && mJump.covers(descent) && !now.mJump.covers(toLanding));
     }
 
     bool CrossingEffects::matches(const CrossingEffects& other, float seconds, float elapsed, float descent) const
@@ -683,9 +907,15 @@ namespace MWAccessibility
             return a.mMagnitude == b.mMagnitude && std::isfinite(a.mSeconds) == std::isfinite(b.mSeconds)
                 && a.covers(seconds) == b.covers(std::max(0.f, seconds - elapsed)) && b.mSeconds <= a.mSeconds + 0.1f;
         };
-        return same(mSlowFall, other.mSlowFall, descent > 0.f ? descent : seconds)
+        const auto disclosedExpiry = [](const CrossingEffect& a, const CrossingEffect& b, float duration) {
+            return a.active() && !a.covers(duration) && !b.active();
+        };
+        const float toLanding = descent > 0.f ? descent : seconds;
+        return (same(mSlowFall, other.mSlowFall, toLanding) || disclosedExpiry(mSlowFall, other.mSlowFall, toLanding))
             && same(mLevitate, other.mLevitate, seconds) && same(mWaterWalking, other.mWaterWalking, seconds)
-            && same(mWaterBreathing, other.mWaterBreathing, seconds) && same(mJump, other.mJump, seconds);
+            && (same(mWaterBreathing, other.mWaterBreathing, seconds)
+                || disclosedExpiry(mWaterBreathing, other.mWaterBreathing, seconds))
+            && (same(mJump, other.mJump, toLanding) || disclosedExpiry(mJump, other.mJump, toLanding));
     }
 
     WalkBlockage::Type Crossing::stallReason() const
@@ -697,6 +927,14 @@ namespace MWAccessibility
         if (mPlan.mWater > 0.f && mPlan.mDrop == 0.f)
             return WalkBlockage::Type::WaterStalled;
         return WalkBlockage::Type::Stalled;
+    }
+
+    void Crossing::replanFrom(const MWWorld::CellStore* cell, const osg::Vec3f& position)
+    {
+        mConfirmed = mAnnounced = mAtTakeoff = false;
+        mReplanApproach = true;
+        mPlan.mStart = position;
+        mPlan.mCell = cell;
     }
 
     bool Crossing::settled(const osg::Vec3f& moved, float dt)
@@ -718,7 +956,7 @@ namespace MWAccessibility
         // The announced drop ends at the waterline. The player's feet
         // travel farther before physics switches to swimming. Only allow
         // that extra depth inside the checked approach to the entry point.
-        const auto& landing = mPlan.mPath.front();
+        const auto& landing = mPlan.mSurfacePath.empty() ? mPlan.mPath.front() : mPlan.mSurfacePath.front();
         const float floor = mPlan.mWater > 0.f ? landing.z() : mTakeoff.z() - mPlan.mDrop;
         if (position.z() < floor - MWPhysics::sStepSizeDown)
             return false;
@@ -729,6 +967,16 @@ namespace MWAccessibility
         offset.z() = 0.f;
         offset -= along * std::clamp(offset * along, 0.f, length);
         return offset.length2() <= radius * radius;
+    }
+
+    void CrossingPlan::endFlight()
+    {
+        if (mSurfacePath.empty())
+            return;
+        // Only discard the airborne turns that have not yet been reached.
+        const auto count = std::min(mPath.size(), mSurfacePath.size());
+        mPath.assign(mSurfacePath.end() - count, mSurfacePath.end());
+        mSurfacePath.clear();
     }
 
     float CrossingPlan::diveDistance() const
@@ -743,7 +991,9 @@ namespace MWAccessibility
             length += (mPath[i] - previous).length();
             previous = mPath[i];
         }
-        return std::max(mDepth, length);
+        // A fresh start underwater has already covered the depth down
+        // to the player. Add the climb from there only on the way back.
+        return mSubmergedStart ? length : std::max(mDepth, length);
     }
 
     bool CrossingPlan::atStart(const MWWorld::CellStore* cell, const osg::Vec3f& pos) const
@@ -767,6 +1017,8 @@ namespace MWAccessibility
             return Reason::TargetChanged;
         if (!mEffects.matches(other.mEffects, mSeconds, 0.f, mDescentSeconds))
             return Reason::EffectChanged;
+        if (mStopDamagePerSecond != other.mStopDamagePerSecond || mUnknownRate != other.mUnknownRate)
+            return Reason::RiskChanged;
         if (mTerrain != other.mTerrain || mTerrainObjects != other.mTerrainObjects || !sameLength(mSpan, other.mSpan))
             return Reason::TerrainChanged;
         if (!sameLaunch(other.mLip, other.mDirection) || mSlopeStart != other.mSlopeStart
@@ -774,7 +1026,7 @@ namespace MWAccessibility
             || mFurther.mCount != other.mFurther.mCount || mDropsToWater != other.mDropsToWater
             || !sameLength(mSill, other.mSill) || !sameLength(mTakeoffRise, other.mTakeoffRise))
             return Reason::TakeoffChanged;
-        if (mIndirect != other.mIndirect
+        if (mOneWay != other.mOneWay || mIndirect != other.mIndirect
             || !std::equal(mApproach.begin(), mApproach.end(), other.mApproach.begin(), other.mApproach.end(), near))
             return Reason::ApproachChanged;
         if (mSlope != other.mSlope || mSlopeLanding != other.mSlopeLanding || !sameLength(mDrop, other.mDrop)
@@ -782,7 +1034,7 @@ namespace MWAccessibility
             || (mDrop > 0.f && !mPath.empty() && !other.mPath.empty() && !near(mPath.front(), other.mPath.front())))
             return Reason::LandingChanged;
         if (mResume != other.mResume || !sameLength(mWater, other.mWater) || !sameLength(mDepth, other.mDepth)
-            || mDiveTurns != other.mDiveTurns || mPassage != other.mPassage)
+            || mDiveTurns != other.mDiveTurns || mPassage != other.mPassage || mSubmergedStart != other.mSubmergedStart)
             return Reason::ChannelChanged;
         if (!std::equal(mPath.begin(), mPath.end(), other.mPath.begin(), other.mPath.end(), near))
         {
@@ -796,20 +1048,24 @@ namespace MWAccessibility
         const auto& effects = other.mEffects;
         const auto descent
             = [](const CrossingPlan& p) { return p.mDescentSeconds > 0.f ? p.mDescentSeconds : p.mSeconds; };
-        if (!(std::abs(mDamage - other.mDamage) < 0.1f) || !(std::abs(mFurther.mDamage - other.mFurther.mDamage) < 0.1f)
-            || effects.mSlowFall.covers(descent(*this)) != effects.mSlowFall.covers(descent(other)))
+        if (other.riskIncreased(*this) || !(std::abs(mDamage - other.mDamage) < 0.1f)
+            || !(std::abs(mFurther.mDamage - other.mFurther.mDamage) < 0.1f)
+            || effects.mSlowFall.covers(descent(*this)) != effects.mSlowFall.covers(descent(other))
+            || effects.mJump.covers(descent(*this)) != effects.mJump.covers(descent(other)))
             return Reason::RiskChanged;
-        for (const auto* effect :
-            { &effects.mLevitate, &effects.mJump, &effects.mWaterWalking, &effects.mWaterBreathing })
+        for (const auto* effect : { &effects.mLevitate, &effects.mWaterWalking, &effects.mWaterBreathing })
             if (effect->covers(mSeconds) != effect->covers(other.mSeconds))
                 return Reason::RiskChanged;
         return Reason::None;
     }
 
-    std::string describeCrossing(const CrossingPlan& plan, bool details, float health)
+    std::string describeCrossing(const Crossing& crossing, bool details)
     {
+        const auto& plan = crossing.mPlan;
+        const int health = std::max(1, static_cast<int>(std::floor(plan.mHealth)));
         const auto l10n = MWBase::Environment::get().getL10nManager()->getContext("Interface");
         std::string text;
+        const auto say = [&](std::string_view key) { text += l10n->formatMessage(key, {}) + " "; };
         const auto distance = [&](std::string_view key, float units) {
             text += l10n->formatMessage(key, { "distance" }, { L10n::toUnicode(formatDistance(units)) }) + " ";
         };
@@ -818,12 +1074,23 @@ namespace MWAccessibility
                         { static_cast<int>(std::ceil(plan.mDamage)) })
                 + " ";
         };
+        const auto terrainNames = [&] {
+            std::string list;
+            for (const auto& name : plan.mTerrain)
+                list = list.empty() ? name
+                                    : l10n->formatMessage("CrossingTerrainList", { "list", "name" },
+                                        { L10n::toUnicode(list), L10n::toUnicode(name) });
+            return L10n::toUnicode(list);
+        };
         const auto terrain = [&] {
-            text += l10n->formatMessage("CrossingTerrain", { "name", "distance", "damage", "health" },
-                        { L10n::toUnicode(plan.mTerrain), L10n::toUnicode(formatDistance(plan.mSpan)),
-                            static_cast<int>(std::ceil(plan.mDamage)), static_cast<int>(std::floor(health)) })
+            const auto key = plan.mUnknownRate ? "CrossingUnknownTerrain"
+                : plan.mStopDamagePerSecond    ? "CrossingOntoTerrain"
+                                               : "CrossingTerrain";
+            text += l10n->formatMessage(key, { "name", "distance", "damage", "health" },
+                        { terrainNames(), L10n::toUnicode(formatDistance(plan.mSpan)),
+                            static_cast<int>(std::ceil(plan.mDamage)), health })
                 + " ";
-            if (details)
+            if (details && !plan.mUnknownRate)
                 text += l10n->formatMessage("CrossingTerrainUncertainty", {}) + " ";
         };
         const auto onwardDamage = [&] {
@@ -833,16 +1100,86 @@ namespace MWAccessibility
                            { "health" }, { static_cast<int>(std::ceil(plan.mFurther.mDamage)) })
                     + " ";
         };
+        // Put the consequence before the measurements, even in the brief prompt.
+        if (plan.mInCombat)
+            text += l10n->formatMessage("CrossingInCombat", { "health" }, { health }) + " ";
+        if (crossing.mRevised)
+            say("CrossingRiskRevised");
+        using Risk = CrossingPlan::Risk;
+        const auto risk = plan.risk();
+        const float lastFall
+            = plan.mLaterFalls.empty() ? plan.mDescentSeconds : plan.mSeconds + plan.mLaterFalls.back().mAfterLanding;
+        const bool losingFlight = plan.mEffects.mLevitate.active() && !plan.mEffects.mLevitate.covers(plan.mSeconds);
+        if (risk == Risk::FatalCrossing)
+        {
+            if (plan.crossesField())
+                say("CrossingFatalTerrain");
+            else if (losingFlight || plan.mEffects.mSlowFall.active())
+                say("CrossingFatalUnprotected");
+            else
+                say("CrossingFatalFall");
+        }
+        else if (risk == Risk::FatalContact)
+            say("CrossingFatalContact");
+        else if (risk == Risk::FatalSeries)
+            say(plan.mDamage > 0.f ? "CrossingFatalSeries" : "CrossingFatalLaterFall");
+        else if (risk == Risk::MayDie && !losingFlight && !plan.mStopDamagePerSecond)
+            say("CrossingMayKill");
+        const auto& dive = plan.mDive;
+        if (dive.shortOfAir())
+        {
+            if (plan.mDepth <= 0.f)
+                say("CrossingLaterDive");
+            if (risk == Risk::FatalDive)
+                say("CrossingFatalDive");
+            else if (plan.mSubmergedStart && dive.mBreath + dive.mCoverage <= 0.f)
+                say("CrossingAlreadyDrowning");
+            else if (risk == Risk::FatalReturn)
+                say("CrossingFatalReturn");
+            else
+                say(dive.mDamage > 0.f ? "CrossingDrownOutbound" : "CrossingDrownReturn");
+        }
+        if (plan.mLowFatigue)
+            say("CrossingLowFatigue");
+        if (plan.mStartsOnHazard)
+            say("CrossingUnderfoot");
+        if (plan.mOneWay)
+        {
+            if (plan.mStopDamagePerSecond)
+            {
+                text += l10n->formatMessage(plan.mGap > 0.f ? "CrossingGapHazard" : "CrossingOneWayHazard", { "name" },
+                            { terrainNames() })
+                    + " ";
+                if (risk != Risk::FatalContact && risk != Risk::FatalCrossing)
+                    say("CrossingMoveClear");
+                if (plan.mUnknownRate && !plan.crossesField())
+                    say("CrossingRateUnknown");
+                if (details && !plan.mUnknownRate && *plan.mStopDamagePerSecond > 0.f)
+                    text += l10n->formatMessage("CrossingOngoingDamage", { "damage" },
+                                { static_cast<int>(std::ceil(*plan.mStopDamagePerSecond)) })
+                        + " ";
+            }
+            else
+                say(plan.endsInWater() ? "CrossingOneWayWater" : "CrossingOneWay");
+        }
+        if (plan.mWalkAround)
+            say("CrossingWalkAround");
+        if (losingFlight)
+            say("CrossingFlightShort");
+        if (plan.mWater > 0.f && plan.mEffects.mWaterWalking.active()
+            && !plan.mEffects.mWaterWalking.covers(plan.mSeconds))
+            say("CrossingWalkShort");
+
         // A short drop or swim can start at the far end of a much
         // longer walk. Tell the player before they accept that walk.
         const float approach = remainingWalkDistance(plan.mStart, plan.mApproach);
-        if (!plan.mEffects.mLevitate.active() && longWalkDetour((plan.mGoal - plan.mStart).length(), approach))
+        if (!plan.mEffects.mLevitate.active() && approach >= Constants::CellSizeInUnits)
             distance("CrossingLongApproach", approach);
-        else if (details && plan.mIndirect)
+        else if (details && plan.mIndirect && approach > CrossingPlan::sApproachTolerance)
             distance("CrossingApproach", approach);
         if (!details)
         {
-            if (!plan.mTerrain.empty())
+            if (plan.crossesField())
                 terrain();
             else if (plan.mGap > 0.f)
                 distance("CrossingGapBrief", plan.mGap);
@@ -850,6 +1187,8 @@ namespace MWAccessibility
             {
                 if (plan.mWater > 0.f)
                     distance("CrossingWaterDropBrief", plan.mDrop);
+                else if (plan.mStopDamagePerSecond)
+                    distance("CrossingHazardDrop", plan.mDrop);
                 else if (plan.mDropsToWater)
                     distance("CrossingTerraceBrief", plan.mDrop);
                 else if (plan.mFurther.mCount > 1)
@@ -862,20 +1201,24 @@ namespace MWAccessibility
                 if (plan.mSill > 0.f && !plan.mEffects.mLevitate.active())
                     text += l10n->formatMessage("CrossingJumpBrief", {}) + " ";
                 const auto& slow = plan.mEffects.mSlowFall;
-                if (slow.active() && !slow.covers(plan.mDescentSeconds) && !plan.mEffects.mLevitate.active())
+                if (slow.active() && !slow.covers(lastFall) && !plan.mEffects.mLevitate.active())
                     text += l10n->formatMessage("CrossingSlowFallBrief", {}) + " ";
+                if (plan.mEffects.mJump.active() && !plan.mEffects.mJump.covers(lastFall))
+                    say("CrossingJumpShort");
                 if (plan.mDamage > 0.f)
                     damage();
                 // The next drop will have a separate decision, but it
                 // can already be too late to turn back after this one.
                 onwardDamage();
             }
-            else if (plan.mWater > 0.f)
+            else if (plan.mWater > 0.f && (!plan.endsInWater() || plan.mWater >= CrossingPlan::sApproachTolerance))
                 distance("CrossingWaterBrief", plan.mWater);
             if (plan.mPassage)
                 distance("CrossingPassageBrief", plan.diveDistance());
             else if (plan.mDepth > 0.f)
                 distance("CrossingDiveBrief", plan.mDepth);
+            if (plan.mDepth > 0.f && !plan.mPassage)
+                say("CrossingManualReturn");
             return text + l10n->formatMessage("CrossingBriefChoice", {});
         }
         const auto effect = [&](const CrossingEffect& active, std::string_view key, float duration = 0.f) {
@@ -890,6 +1233,8 @@ namespace MWAccessibility
                     text += l10n->formatMessage("CrossingMayExpire", {}) + " ";
             }
         };
+        if (!plan.crossesField() && !plan.mInCombat)
+            text += l10n->formatMessage("CrossingHealth", { "health" }, { health }) + " ";
         if (plan.mSill > 0.f)
             distance(plan.mEffects.mLevitate.active() ? "CrossingFlySill" : "CrossingSill", plan.mSill);
         if (plan.mGap > 0.f)
@@ -898,18 +1243,24 @@ namespace MWAccessibility
         {
             if (plan.mEffects.mLevitate.active())
                 distance(plan.mWater > 0.f ? "CrossingFlyDown" : "CrossingFlyLand", plan.mDrop);
+            else if (plan.mStopDamagePerSecond)
+                distance("CrossingHazardDrop", plan.mDrop);
             else
                 distance(plan.mSlope        ? "CrossingSlope"
                         : plan.mWater > 0.f ? "CrossingPlunge"
                                             : "CrossingDrop",
                     plan.mDrop);
-            effect(plan.mEffects.mSlowFall, "CrossingSlowFall", plan.mDescentSeconds);
+            effect(plan.mEffects.mSlowFall, "CrossingSlowFall", lastFall);
         }
         if (plan.mDrop > 0.f || plan.mGap > 0.f)
-            effect(plan.mEffects.mJump, "CrossingJump");
-        effect(plan.mEffects.mLevitate, "CrossingLevitate");
+            effect(plan.mEffects.mJump, "CrossingJump", lastFall);
+        effect(plan.mEffects.mLevitate, "CrossingLevitate", std::max(lastFall, plan.mSeconds));
         if (plan.mDrop > 0.f && plan.mDamage > 0.f)
             damage();
+        if (plan.mDrop > 0.f)
+            say("CrossingReturnUncertain");
+        else if (plan.mGap > 0.f)
+            say("CrossingGapReturn");
         if (plan.mFurther.mCount)
         {
             if (plan.mDropsToWater || plan.mFurther.mCount > 1)
@@ -920,12 +1271,13 @@ namespace MWAccessibility
                 text += l10n->formatMessage("CrossingFurtherDescent", {}) + " ";
             onwardDamage();
         }
-        if (!plan.mTerrain.empty())
+        if (plan.crossesField())
             terrain();
         if (plan.mWater > 0.f || plan.mDepth > 0.f)
         {
             effect(plan.mEffects.mWaterWalking, "CrossingWaterWalking");
-            if (plan.mWater > 0.f)
+            if (plan.mWater > 0.f
+                && (!plan.mOneWay || (plan.mResume && plan.mWater >= CrossingPlan::sApproachTolerance)))
                 distance(plan.mEffects.mLevitate.active()      ? "CrossingFly"
                         : plan.mEffects.mWaterWalking.active() ? "CrossingWalk"
                                                                : "CrossingSwim",
@@ -938,12 +1290,37 @@ namespace MWAccessibility
                     + " ";
             else if (plan.mDepth > 0.f)
                 distance("CrossingDive", plan.mDepth);
-            else
+            else if (!plan.mOneWay)
                 text += l10n->formatMessage("CrossingShore", {}) + " ";
-            effect(plan.mEffects.mWaterBreathing, "CrossingWaterBreathing");
-            if (!plan.mPassage)
-                text += l10n->formatMessage("CrossingSubmersion", {}) + " ";
+            if (plan.mDepth <= 0.f && !plan.mOneWay)
+                say("CrossingSubmersion");
         }
+        if (dive.mUnderwater > 0.f)
+        {
+            if (plan.mDepth <= 0.f && !dive.shortOfAir())
+                say("CrossingLaterDive");
+            effect(plan.mEffects.mWaterBreathing, "CrossingWaterBreathing",
+                dive.mToDive + dive.mUnderwater + dive.mSurface);
+            text += l10n->formatMessage(plan.mSubmergedStart ? "CrossingUnderwaterTime" : "CrossingDiveTime",
+                        { "approach", "down", "up", "breath" },
+                        { static_cast<int>(std::ceil(dive.mToDive)), static_cast<int>(std::ceil(dive.mUnderwater)),
+                            static_cast<int>(std::ceil(dive.mSurface)), static_cast<int>(dive.mBreath) })
+                + " ";
+            if (plan.mEffects.mWaterBreathing.active() && dive.mCoverage < 1.f)
+                say("CrossingDiveNoCover");
+            else if (plan.mEffects.mWaterBreathing.active() && std::isfinite(dive.mCoverage))
+                text += l10n->formatMessage("CrossingDiveCover", { "seconds" }, { static_cast<int>(dive.mCoverage) })
+                    + " ";
+            text += l10n->formatMessage("CrossingDrowningDamage", { "down", "total" },
+                        { static_cast<int>(std::ceil(dive.mDamage)),
+                            static_cast<int>(std::ceil(dive.mRoundTripDamage)) })
+                + " ";
+            if (!plan.mPassage)
+                say("CrossingManualReturn");
+            say(plan.mSubmergedStart ? "CrossingUnderwaterReturn" : "CrossingDiveUncertain");
+        }
+        else if (plan.mWater > 0.f)
+            effect(plan.mEffects.mWaterBreathing, "CrossingWaterBreathing");
         text += l10n->formatMessage("CrossingChoice", {});
         return text;
     }
@@ -978,19 +1355,67 @@ namespace MWAccessibility
             return speed;
         }
 
-        bool canDive(const MWWorld::Ptr& player, const CrossingPlan& plan)
+        DiveEstimate playerDiveEstimate(const MWWorld::Ptr& player, float toDive, float underwater,
+            const CrossingEffect& breathing, float ascent = 0.f)
         {
-            if (plan.mDepth <= 0.f)
-                return true;
-            const auto& cls = player.getClass();
-            const auto& stats = cls.getNpcStats(player);
-            const float speed = plan.mEffects.mLevitate.active() ? cls.getMaxSpeed(player) : swimSpeed(player);
-            // Leave time to surface again. The trip along the channel is
-            // made at the waterline and does not use this breath reserve.
-            return hasDiveReserve(plan.diveDistance(), speed, stats.getTimeToStartDrowning(),
-                plan.mEffects.mWaterBreathing, plan.mSeconds);
+            const auto& stats = player.getClass().getNpcStats(player);
+            const auto& settings = MWBase::Environment::get().getWorld()->getStore().get<ESM::GameSetting>();
+            const float damage = settings.find("fSuffocationDamage")->mValue.getFloat();
+            return estimateDive(toDive, underwater, stats.getTimeToStartDrowning(), breathing, damage, ascent);
         }
 
+        void refreshLaterDive(const MWWorld::Ptr& player, const CrossingPlan& before, CrossingPlan& plan)
+        {
+            if (plan.mOneWay || plan.mDepth > 0.f || before.mDive.mUnderwater <= 0.f)
+                return;
+            // Keep the remaining journey beyond this leg. An unexpected delay
+            // can use up protection before the first irreversible descent.
+            const float onward = std::max(0.f, before.mDive.mToDive - before.mSeconds);
+            plan.mDive = playerDiveEstimate(
+                player, plan.mSeconds + onward, before.mDive.mUnderwater, plan.mEffects.mWaterBreathing);
+        }
+    }
+
+    bool updateDiveEstimate(const MWWorld::Ptr& player, CrossingPlan& plan, float toDive)
+    {
+        const auto& cls = player.getClass();
+        const float speed = plan.mEffects.mLevitate.active() ? cls.getMaxSpeed(player) : swimSpeed(player);
+        if (speed <= 0.f)
+            return false;
+        float ascent = 0.f;
+        if (plan.mSubmergedStart)
+        {
+            const auto water = waterLevelAt(player, plan.mStart);
+            if (!water)
+                return false;
+            const auto& world = *MWBase::Environment::get().getWorld();
+            const auto depth = *water - plan.mStart.z();
+            const float surfaceDepth = 2 * world.getHalfExtents(player, true).z()
+                * world.getStore().get<ESM::GameSetting>().find("fSwimHeightScale")->mValue.getFloat();
+            ascent = std::max(0.f, depth - surfaceDepth) / speed;
+        }
+        plan.mDive
+            = playerDiveEstimate(player, toDive, plan.diveDistance() / speed, plan.mEffects.mWaterBreathing, ascent);
+        return true;
+    }
+
+    void updateCrossingRisk(const MWWorld::Ptr& player, CrossingPlan& plan)
+    {
+        const auto& stats = player.getClass().getCreatureStats(player);
+        plan.mHealth = stats.getHealth().getCurrent();
+        // Same modifier as CharacterController applies on impact. Keep
+        // the conservative damage estimate for the actual warning.
+        plan.mFallFactor = std::max(0.f, 1.f - 0.25f * stats.getFatigueTerm());
+        plan.mLowFatigue = stats.getFatigue().getCurrent() <= 5.f;
+        auto& env = MWBase::Environment::get();
+        const auto position = player.getRefData().getPosition().asVec3();
+        plan.mStartsOnHazard = plan.crossesField()
+            && terrainAt(walkSurface(*env.getWorld(), player), position).mContact != HazardContact::None;
+        plan.mInCombat = !env.getMechanicsManager()->getActorsFighting(player).empty();
+    }
+
+    namespace
+    {
         // Every route still needs a real destination. In particular a projected
         // navmesh point on another level is not a landing or access to a door.
         struct Planner
@@ -1101,7 +1526,7 @@ namespace MWAccessibility
                 // A ledge or piling above the target may keep the swimmer
                 // outside activation range at the surface. During the graph
                 // search also try a short diagonal dive underneath. The end
-                // must pass the same activation, sweep and breath checks.
+                // must pass the same activation and sweep checks.
                 const float offset = horizontal(from - goal);
                 if (mode != Dive::Passage && offset > reach + (mode == Dive::Diagonal ? 4 * mRadius : 0.f))
                     return std::nullopt;
@@ -1558,10 +1983,12 @@ namespace MWAccessibility
                                    { point.x(), point.y(), lip.z() + up.z() }, point + up + support, mRadius, solid)
                                .mHit)
                         return false;
-                    if (terrainAt(mLand, point).mContact != HazardContact::None)
+                    if (!checkLandingContact(mLand, point, plan))
                         return false;
                     if (deep)
                     {
+                        if (plan.mStopDamagePerSecond)
+                            return false;
                         const auto level = waterInScene(point);
                         if (!level || *level > lip.z() || wet.mDeepWater(point))
                             return false;
@@ -1621,6 +2048,7 @@ namespace MWAccessibility
             {
                 if (!plan.mEffects.mLevitate.active())
                     return true;
+                plan.mSurfacePath.assign(plan.mPath.begin(), plan.mPath.end());
                 // Keep the feet above the waterline until an intentional
                 // dive. Clear the rim before descending, not through it.
                 const auto lift = [&](osg::Vec3f& p) {
@@ -1629,9 +2057,8 @@ namespace MWAccessibility
                 };
                 for (auto& p : plan.mApproach)
                     lift(p);
-                for (auto& p : plan.mPath)
-                    if (&p != &plan.mPath.back() || plan.mDepth <= 0.f)
-                        lift(p);
+                for (std::size_t i = 0; i + plan.divePoints() < plan.mPath.size(); ++i)
+                    lift(plan.mPath[i]);
                 if (plan.mDrop <= 0.f)
                     return true;
                 auto above = plan.mApproach.empty() ? plan.mStart : plan.mApproach.back();
@@ -1664,8 +2091,8 @@ namespace MWAccessibility
                     const auto start = lip - dir * (mRadius + 10.f);
                     if (d < mRadius + 10.f || !mLand.connects(plan.mStart, start))
                         return false;
-                    const auto landing = playerGap(mPlayer, mLand, start, dir);
-                    if (!landing || !onward(landing->mRunout))
+                    const auto landing = playerGap(mPlayer, mLand, start, dir, plan.mOneWay ? &plan : nullptr);
+                    if (!landing || (!plan.mOneWay && !onward(landing->mRunout)))
                         return false;
                     plan.mGap = landing->mWidth;
                     plan.mApproach.push_back(start);
@@ -1678,7 +2105,7 @@ namespace MWAccessibility
             // Try a straight crossing only as far as the first safe stopping
             // place. The graph already considers paths around this field.
             std::unique_ptr<CrossingPlan> crossField(const osg::Vec3f& from, const osg::Vec3f& first,
-                const osg::Vec3f& direction, float damage, JourneyStats& stats, unsigned& samples) const
+                const osg::Vec3f& direction, JourneyStats& stats, unsigned& samples) const
             {
                 std::deque<osg::Vec3f> path{ first };
                 float clear = 0.f;
@@ -1697,8 +2124,7 @@ namespace MWAccessibility
                     path.push_back(*step);
                 }
                 auto plan = std::make_unique<CrossingPlan>();
-                if (terrainFrom(mPlayer, mLand, from, path, *plan, false) != TerrainRoute::Offer
-                    || plan->mDamage + damage >= mPlayer.getClass().getCreatureStats(mPlayer).getHealth().getCurrent())
+                if (terrainFrom(mPlayer, mLand, from, path, *plan, false) != TerrainRoute::Offer)
                 {
                     ++stats.mRejected;
                     return {};
@@ -1849,6 +2275,8 @@ namespace MWAccessibility
                             continue;
                         const auto lip = *prev;
                         prev.reset();
+                        if (plan.mOneWay && ((lip - start) * dir < 0.f || (mEnd - lip) * dir < 0.f))
+                            continue;
                         auto edge = lip - dir * (mRadius * 1.5f);
                         CrossingPlan candidate = plan;
                         if (!takeoff(candidate, edge, lip, dir))
@@ -1861,13 +2289,17 @@ namespace MWAccessibility
                         const bool wet = mLand.mDeepWater(landing);
                         if (wet)
                             ++stats.mWaterLandings;
-                        const bool connected = wet ? water(candidate, landing) : onward(landing);
+                        if (plan.mOneWay && wet)
+                            candidate.mWater = horizontal(landing - lip);
+                        const bool connected = plan.mOneWay || (wet ? water(candidate, landing) : onward(landing));
                         if (!connected && !canAddDeparture(mDepartures, landing, wet, mRadius))
                             continue;
                         candidate.mLip = lip;
                         candidate.mDirection = dir;
                         if (!mLand.connects(start, edge))
                         {
+                            if (plan.mOneWay)
+                                continue;
                             candidate.mApproach = route(start, edge, DetourNavigator::Flag_walk);
                             if (candidate.mApproach.empty() || (candidate.mApproach.back() - edge).length() > 150.f)
                             {
@@ -2219,8 +2651,9 @@ namespace MWAccessibility
         // body width. Check damaging falls at both extremes of the
         // driver's alignment tolerance, then again at actual takeoff.
         std::optional<WalkLanding> dryLanding(const Planner& planner, const osg::Vec3f& from, osg::Vec3f& aim,
-            const WalkReach& hazard, const CrossingEffect& slow, unsigned& unstable)
+            const WalkReach& hazard, const CrossingEffects& effects, unsigned& unstable)
         {
+            const auto& slow = effects.mSlowFall;
             const auto checked = [&](const osg::Vec3f& toward) -> std::optional<WalkLanding> {
                 const float support = takeoffRise(planner.mLand, from);
                 const auto start = from + osg::Vec3f(0, 0, support);
@@ -2231,7 +2664,8 @@ namespace MWAccessibility
                 landing->mDrop = std::max(landing->mDrop, from.z() + rise - landing->mFeet.z());
                 // A timed spell may have expired by a later ledge.
                 if (!slow.active() || std::isfinite(slow.mSeconds))
-                    landing->mDamage = predictFallDamage(planner.mPlayer, landing->mDrop);
+                    landing->mDamage = predictFallDamage(planner.mPlayer, landing->mDrop,
+                        effects.mJump.active() && !std::isfinite(effects.mJump.mSeconds));
                 if (landing->mDamage <= 0.f)
                     return landing;
                 const auto dir = toward - from;
@@ -2296,43 +2730,72 @@ namespace MWAccessibility
             && offset.z() <= Constants::sStepSizeUp && std::abs(height + offset.z() - mSill) <= 2.f;
     }
 
-    WalkBlockage::Type checkCrossingStart(const MWWorld::Ptr& player, CrossingPlan& plan)
+    static WalkBlockage::Type checkCrossingStart(const MWWorld::Ptr& player, CrossingPlan& plan)
     {
         using Reason = WalkBlockage::Type;
         if (plan.mPath.empty())
             return Reason::Changed;
         auto& world = *MWBase::Environment::get().getWorld();
         const auto surface = walkSurface(world, player);
-        // The last bank or dry landing must still be free of unapproved
-        // hazards. A gap also gets a fresh jump check at takeoff.
-        if (plan.mTerrain.empty() && plan.mDepth <= 0.f && onHazard(surface, plan.mPath.back()))
-            return Reason::UnsafeTerrain;
-        if (plan.mGap > 0.f)
-            return Reason::None;
         const auto pos = player.getRefData().getPosition().asVec3();
-        if (!plan.mTerrain.empty())
+        if (plan.mGap > 0.f)
         {
+            // Repeat the full jump and landing check before commitment.
+            // New damaging ground on the far side needs a new warning.
+            const auto delta = plan.mPath.front() - pos;
+            osg::Vec3f dir(delta.x(), delta.y(), 0.f);
+            dir.normalize();
+            const auto gap = playerGap(player, surface, pos, dir, &plan);
+            if (!gap || (gap->mRunout - plan.mPath.front()).length() > 20.f)
+                return Reason::TakeoffChanged;
+            return Reason::None;
+        }
+        const bool checkLanding
+            = plan.mDrop > 0.f && plan.mWater <= 0.f && plan.mDepth <= 0.f && !plan.mDescentAim && !plan.mSlope;
+        if (!checkLanding && !plan.mOneWay && plan.mTerrain.empty() && plan.mDepth <= 0.f
+            && onHazard(surface, plan.mPath.back()))
+            return Reason::UnsafeTerrain;
+        if (plan.crossesField())
+        {
+            // A script can move an approved object over the exit
+            // without changing its name, reference or damage rate.
+            if (!plan.mStopDamagePerSecond && onHazard(surface, plan.mPath.back()))
+                return Reason::TerrainChanged;
             auto groundPath = surface;
+            float damage = 0.f;
             bool found = false;
+            bool changed = false;
+            plan.mUnknownRate = false;
             groundPath.mDeepWater = [&](const osg::Vec3f& p) {
                 if (surface.mDeepWater(p))
                     return true;
                 return checkFootprint(surface, p, [&](const HazardObject& hazard, const ESM::RefNum& ref) {
                     found = true;
-                    return hazard.mName != plan.mTerrain
+                    plan.mUnknownRate |= hazard.mDamagePerSecond <= 0.f;
+                    damage = std::max(damage, hazard.mDamagePerSecond);
+                    changed = std::find(plan.mTerrain.begin(), plan.mTerrain.end(), hazard.mName) == plan.mTerrain.end()
                         || (ref.isSet()
                             && std::find(plan.mTerrainObjects.begin(), plan.mTerrainObjects.end(), ref)
                                 == plan.mTerrainObjects.end());
+                    return changed;
                 });
             };
             auto previous = pos;
             for (const auto& wp : plan.mPath)
             {
                 if (!groundPath.connects(previous, wp))
-                    return Reason::UnsafeTerrain;
+                    return changed ? Reason::TerrainChanged : Reason::UnsafeTerrain;
                 previous = wp;
             }
-            return found ? Reason::None : Reason::Changed;
+            const auto speed = player.getClass().getWalkSpeed(player);
+            if (!found || speed <= 0.f)
+                return Reason::Changed;
+            // The very same tile can now cover more of the path while
+            // leaving both the takeoff and the stopping point clear.
+            estimateField(surface, pos, plan, speed, damage);
+            if (plan.mStopDamagePerSecond)
+                plan.mStopDamagePerSecond = damage;
+            return Reason::None;
         }
 
         // Re-sample the exact lip and landing after walking up to them. Do
@@ -2378,10 +2841,12 @@ namespace MWAccessibility
                 return Reason::LandingChanged;
             }
             const float allowed = plan.mDrop + (plan.mRim ? 0.f : Constants::sStepSizeUp);
-            if (forecast->mDrop > allowed
-                || (plan.mWater == 0.f && !plan.mEffects.mSlowFall.covers(plan.mDescentSeconds)
-                    && predictFallDamage(player, forecast->mDrop + forecast->mSill) > plan.mDamage))
-                return Reason::RiskChanged;
+            if (forecast->mDrop > allowed)
+                return Reason::LandingChanged;
+            if (plan.mWater == 0.f && !plan.mEffects.mSlowFall.covers(plan.mDescentSeconds))
+                plan.mDamage = std::max(plan.mDamage,
+                    predictFallDamage(
+                        player, forecast->mDrop + forecast->mSill, plan.mEffects.mJump.covers(plan.mDescentSeconds)));
             // Use the same jump timing as the verified launch.
             plan.mSill = forecast->mSill;
             return Reason::None;
@@ -2389,6 +2854,7 @@ namespace MWAccessibility
         if (plan.mDrop > 0.f)
         {
             CrossingPlan fresh;
+            fresh.mOneWay = plan.mOneWay || checkLanding;
             fresh.mEffects = plan.mEffects;
             fresh.mSlopeStart = plan.mSlopeStart;
             auto edge = plan.mSlopeStart ? plan.mLip : plan.mLip - plan.mDirection * (planner.mRadius * 1.5f);
@@ -2408,6 +2874,8 @@ namespace MWAccessibility
                 || fresh.mSlopeLanding != plan.mSlopeLanding
                 || surface.mDeepWater(fresh.mPath.front()) != (plan.mWater > 0.f))
                 return Reason::LandingChanged;
+            if (fresh.mOneWay)
+                updateLandingContact(plan, fresh);
             fresh.mApproach.push_back(edge);
             if (!planner.flight(fresh) || fresh.mPath.size() > plan.mPath.size()
                 || !std::equal(fresh.mPath.begin(), fresh.mPath.end(), plan.mPath.begin(),
@@ -2561,30 +3029,105 @@ namespace MWAccessibility
         return canWalkToBank(surface, position, next ? *next : bank);
     }
 
-    std::deque<osg::Vec3f> swimDetour(const Crossing& crossing, const osg::Vec3f& pos, float radius,
-        const std::function<bool(const osg::Vec3f&, const osg::Vec3f&)>& clear, bool wading)
+    void Crossing::useSwimDetour(const osg::Vec3f& position, std::deque<osg::Vec3f> around, bool wading)
+    {
+        auto& points = mPlan.mPath;
+        // Only a new detour starts another progress check. Changing
+        // sides replaces two bends, while a shortcut removes one.
+        if (around.size() > points.size() || (wading && around.size() == points.size()))
+        {
+            mDetouredAt = remainingWalkDistance(position, points);
+            mSwimDetourPoints = around.size();
+        }
+        mCanChangeSwimSide = !wading && around.size() >= points.size() + 2;
+        points = std::move(around);
+        mStall = 0.f;
+        mBest = std::numeric_limits<float>::max();
+    }
+
+    std::deque<osg::Vec3f> swimDetour(
+        const Crossing& crossing, const osg::Vec3f& pos, float radius, const SwimClearance& clear, bool wading)
     {
         const auto& plan = crossing.mPlan;
         const auto& points = plan.mPath;
         if (!crossing.mCommitted || points.empty() || plan.mWater <= 0.f || plan.mDrop > 0.f
-            || plan.mEffects.hasTimedEffect() || plan.mEffects.mLevitate.active()
-            || plan.mEffects.mWaterWalking.active() || radius <= 0.f)
+            || plan.mEffects.mLevitate.active() || plan.mEffects.mWaterWalking.active() || radius <= 0.f)
             return {};
         const float remaining = remainingWalkDistance(pos, points);
-        if (remaining + 10 * radius >= crossing.mDetouredAt)
+        const auto around = [&](const osg::Vec3f& join, std::size_t onward, bool changeSide, float width = 3.5f,
+                                float setback = 1.5f) -> std::deque<osg::Vec3f> {
+            auto heading = join - pos;
+            heading.z() = 0.f;
+            const float length = heading.normalize();
+            if (length < 4 * radius || length > 10 * radius)
+                return {};
+            const osg::Vec3f side(heading.y(), -heading.x(), 0.f);
+            for (const float sign : { 1.f, -1.f })
+            {
+                const auto across = side * (sign * width * radius);
+                if (changeSide && across * (points.front() - pos) >= 0.f)
+                    continue;
+                const auto first = pos + across;
+                const auto second = join + across - heading * (setback * radius);
+                if (!clear(pos, first) || !clear(first, second) || !clear(second, join))
+                    continue;
+                std::deque<osg::Vec3f> route{ first, second, join };
+                route.insert(route.end(), points.begin() + onward, points.end());
+                if (remainingWalkDistance(pos, route) <= (changeSide ? crossing.mDetouredAt : remaining) + 6 * radius)
+                    return route;
+            }
             return {};
+        };
+        // A swimmer rejoins the same leg five radii ahead. A moving
+        // blocker can intercept that leg again immediately afterwards.
+        // Require real forward progress even if the blocker follows us.
+        if (remaining + (wading ? 10 : 4) * radius >= crossing.mDetouredAt)
+        {
+            // Something may move into the first sideways stroke. After
+            // a sustained stall, try the other side once, with the same
+            // surveyed rejoin point and the original distance limit.
+            if (!wading && crossing.mCanChangeSwimSide && crossing.mConfirmed && crossing.mLeftBank
+                && crossing.mStall >= 0.5f && points.size() == crossing.mSwimDetourPoints
+                && points.size() > plan.divePoints() + 2)
+            {
+                auto route = around(points[2], 3, true);
+                if (!route.empty())
+                    return route;
+                // Sliding along a flat side can leave less room to return
+                // past the far corner. Try a narrower stroke with a later
+                // turn back, still checking all three sweeps and the budget.
+                return around(points[2], 3, true, 3.f, 0.5f);
+            }
+            // A swimmer can reach the first lateral turn and meet a
+            // moving blocker again before the detour has saved any
+            // distance. Allow a checked shortcut after that turn too.
+            // Never add a second loop or cut through the start of a dive.
+            const bool progressed
+                = points.size() < crossing.mSwimDetourPoints || remaining + radius < crossing.mDetouredAt;
+            if (!wading && progressed && crossing.mConfirmed && crossing.mLeftBank
+                && points.size() > plan.divePoints() + 1 && horizontal(points[0] - pos) < 5 * radius
+                && (points[1] - pos).length() + radius / 2
+                    < (points[0] - pos).length() + (points[1] - points[0]).length()
+                && clear(pos, points[1]))
+                return { points.begin() + 1, points.end() };
+            return {};
+        }
 
-        // Wading can interrupt a swim before the dive. Do not start
-        // a dive early or step around the original entry.
+        // A shallow turn can catch a foot before the body is afloat.
+        // Adjust only within the footprint of an approved wading entry.
+        // The live sweep also checks that the feet stay below water.
         if (wading
-            && (!crossing.mConfirmed || !crossing.mLeftBank || plan.mDepth <= 0.f
-                || points.size() <= plan.divePoints() + 1))
+            && (!crossing.mConfirmed || plan.mDepth <= 0.f || points.size() <= plan.divePoints() + 1
+                || (!crossing.mLeftBank && (plan.mBankStep || horizontal(points.front() - pos) > radius))))
             return {};
         // Before reaching the dive, a swimmer can go round an actor
         // using the same surface detour as a shore-to-shore crossing.
         // Leave the entire dive, including its surface start, in place.
-        const bool beforeDive
-            = !wading && crossing.mConfirmed && crossing.mLeftBank && points.size() > plan.divePoints() + 1;
+        // The last surface leg can itself be long. While there is room
+        // to rejoin it, steer around a blocker as on any earlier leg.
+        const bool atTurn = horizontal(points.front() - pos) < 5 * radius;
+        const bool beforeDive = !wading && crossing.mConfirmed && crossing.mLeftBank
+            && (points.size() > plan.divePoints() + 1 || (points.size() == plan.divePoints() + 1 && !atTurn));
         if (plan.mDepth > 0.f && !beforeDive)
         {
             // A swimmer can catch a shoulder just before the dive. A
@@ -2597,6 +3140,13 @@ namespace MWAccessibility
             const float minimum = wading ? CrossingPlan::sApproachTolerance : radius;
             if (length < minimum || (!wading && length > 5.f * radius))
                 return {};
+            // A wader can touch the first surface turn without being able
+            // to centre on it. If the next turn is also close, try the
+            // actual departure with the full collision shape first. Never
+            // go past the surface point at the start of the dive.
+            const bool nearTurn = wading && length <= radius && horizontal(points[1] - pos) <= 2 * radius;
+            if (nearTurn && clear(pos, points[1]))
+                return { points.begin() + 1, points.end() };
             const osg::Vec3f side(forward.y(), -forward.x(), 0.f);
             // On a long surface leg, rejoin its original heading nearby.
             const bool longLeg = wading && length > 5 * radius;
@@ -2612,13 +3162,24 @@ namespace MWAccessibility
                     // A fixed corner can block every forward step from
                     // the snag. Try leaving it sideways or with a small
                     // backstep while still standing on the bottom.
-                    for (const float along : { lead, 0.f, -radius / 2 })
+                    for (const float along : { lead, 0.f, -radius / 2, -radius * 1.25f })
                     {
                         if (!wading && along <= 0.f)
+                            break;
+                        // A corner can trap the whole foot. A longer step
+                        // back is only available after entering the swim,
+                        // with the same checks for departure and rejoin.
+                        if (along < -radius && (!crossing.mLeftBank || length > 2 * radius))
                             break;
                         const auto bend = pos + lateral + forward * along;
                         if (!clear(pos, bend))
                             continue;
+                        if (nearTurn && clear(bend, points[1]))
+                        {
+                            auto route = points;
+                            route.front() = bend;
+                            return route;
+                        }
                         const bool direct = clear(bend, join);
                         // A shoal can occupy the turn itself. Only bypass a
                         // nearby surface point, with a checked connection
@@ -2656,7 +3217,6 @@ namespace MWAccessibility
 
         // An actor can occupy the turn itself. Rejoin the same line
         // just beyond it. Always leave the original exit in the plan.
-        const bool atTurn = horizontal(points.front() - pos) < 5 * radius;
         if (atTurn && points.size() < 2)
             return {};
         const auto& start = atTurn ? points.front() : pos;
@@ -2664,25 +3224,7 @@ namespace MWAccessibility
         auto forward = end - start;
         if (forward.normalize() < 5 * radius)
             return {};
-        const auto join = start + forward * (5 * radius);
-        auto heading = join - pos;
-        heading.z() = 0.f;
-        if (heading.normalize() < 4 * radius || horizontal(join - pos) > 10 * radius)
-            return {};
-        const osg::Vec3f side(heading.y(), -heading.x(), 0.f);
-        for (const float sign : { 1.f, -1.f })
-        {
-            const auto across = side * (sign * 3.5f * radius);
-            const auto first = pos + across;
-            const auto second = join + across - heading * (1.5f * radius);
-            if (!clear(pos, first) || !clear(first, second) || !clear(second, join))
-                continue;
-            std::deque<osg::Vec3f> route{ first, second, join };
-            route.insert(route.end(), points.begin() + (atTurn ? 1 : 0), points.end());
-            if (remainingWalkDistance(pos, route) <= remaining + 6 * radius)
-                return route;
-        }
-        return {};
+        return around(start + forward * (5 * radius), atTurn ? 1 : 0, false);
     }
 
     std::deque<osg::Vec3f> swimDetour(const MWWorld::Ptr& player, const Crossing& crossing)
@@ -2712,6 +3254,7 @@ namespace MWAccessibility
             }
             int tried = 0;
             int previews = 0;
+            int stopped = 0;
             int rejoins = 0;
             auto route = swimDetour(
                 crossing, pos, radius,
@@ -2735,7 +3278,10 @@ namespace MWAccessibility
                     const auto stop = [&](std::span<const MWPhysics::WalkSample> path) {
                         const auto& next = path.back();
                         if (!next.mGrounded || next.mSteep || open.mDeepWater(next.mFeet))
+                        {
+                            ++stopped;
                             return true;
+                        }
                         clear = horizontal(next.mFeet - to) < CrossingPlan::sApproachTolerance;
                         return clear || (next.mFeet - to) * direction > 0.f;
                     };
@@ -2746,7 +3292,8 @@ namespace MWAccessibility
                 },
                 true);
             Log(Debug::Info) << std::dec << "[a11y] autowalk wading step radius=" << radius << " attempts=" << tried
-                             << " previews=" << previews << " rejoins=" << rejoins << " clear=" << !route.empty();
+                             << " previews=" << previews << " unsupported=" << stopped << " rejoins=" << rejoins
+                             << " clear=" << !route.empty();
             return route;
         }
         open.mDeepWater
@@ -2756,6 +3303,88 @@ namespace MWAccessibility
             return level && std::abs(to.z() - *level) < 8.f && planner.clearPassage(from, to)
                 && open.connects(from, to);
         });
+    }
+
+    bool adjustDiveFinish(Crossing& crossing, const osg::Vec3f& position, float radius, const SwimClearance& clear,
+        const WalkReach& reachable)
+    {
+        // A moving body can push the swimmer off the last stroke.
+        // Try a shorter stroke within reach, keeping clear of the bottom.
+        // Never skip a turn, go deeper or extend the dive to find a way in.
+        auto& plan = crossing.mPlan;
+        if (!crossing.mConfirmed || !crossing.mCommitted || !crossing.mDiving || plan.mDepth <= 0.f
+            || plan.mPath.size() != 1)
+            return false;
+        auto& end = plan.mPath.front();
+        const auto delta = end - position;
+        const float distance = horizontal(delta);
+        // A second shove can spoil a successful turn. Require progress
+        // on the new stroke before considering any shorter one.
+        if (distance > 2 * radius || delta.z() >= 0.f || delta.z() < -4 * radius
+            || delta.length() + radius * 0.25f >= crossing.mLastDiveStroke)
+            return false;
+        const auto tryStroke = [&](const osg::Vec3f& stroke) {
+            const auto point = position + stroke;
+            // A shorter point on almost the same line steers straight
+            // back into the obstruction. Require a change of heading.
+            if (stroke * delta > 0.98f * stroke.length() * delta.length()
+                || (point - position).length2() >= delta.length2() || point.z() < end.z()
+                || horizontal(point - end) > 2 * radius || !clear(position, point) || !reachable(point))
+                return false;
+            end = point;
+            crossing.mLastDiveStroke = (point - position).length();
+            return true;
+        };
+        if (distance >= CrossingPlan::sApproachTolerance)
+        {
+            for (const float down : { 1.f, 0.75f, 0.5f })
+                for (const float along : { 0.f, 0.5f })
+                    if (tryStroke({ along * delta.x(), along * delta.y(), down * delta.z() }))
+                        return true;
+        }
+        // A swimmer may also have been pushed against the side of a
+        // shelf. Angle the stroke by at most one body radius, keeping
+        // both its length and final depth inside the original limits.
+        osg::Vec3f forward(delta.x(), delta.y(), 0.f);
+        if (forward.normalize() == 0.f)
+            forward.set(0.f, 1.f, 0.f);
+        const osg::Vec3f right(forward.y(), -forward.x(), 0.f);
+        const auto diagonal = std::numbers::sqrt2_v<float> / 2.f;
+        // Close to the end even a half-width turn may be longer than
+        // the approved stroke. Scale the offset to the room left.
+        const float width = std::min(radius, 0.8f * delta.length());
+        for (const float offset : { width, width * 0.5f })
+        {
+            const float length = std::sqrt(std::max(0.f, delta.length2() - offset * offset));
+            const float down = std::min(-delta.z(), 0.98f * length);
+            if (down <= 0.f)
+                continue;
+            for (const float depth : { down, down * 0.75f, down * 0.5f })
+                for (const auto& dir :
+                    { right, -right, forward, -forward, (forward + right) * diagonal, (forward - right) * diagonal })
+                    if (tryStroke(dir * offset - osg::Vec3f(0.f, 0.f, depth)))
+                        return true;
+        }
+        // A sideways shove can leave the swimmer above a shelf. Move
+        // back towards the checked line at this depth before descending.
+        // Both strokes together must still be shorter than the original.
+        for (const float along : { 1.f, 0.75f, 0.5f })
+        {
+            const auto across = position + forward * std::min(radius, along * distance);
+            const float length = (across - position).length();
+            if (length <= CrossingPlan::sApproachTolerance || !clear(position, across))
+                continue;
+            const float down = std::min(-delta.z(), (delta.length() - length) * 0.98f);
+            const auto point = across - osg::Vec3f(0.f, 0.f, down);
+            if (down <= 0.f || point.z() < end.z() || !clear(across, point) || !reachable(point))
+                continue;
+            end = point;
+            plan.mPath.push_front(across);
+            plan.mDiveTurns = 1;
+            crossing.mLastDiveStroke = (point - across).length();
+            return true;
+        }
+        return false;
     }
 
     bool canWadePastTurn(const Crossing& crossing, const WalkSurface& channel, const osg::Vec3f& position)
@@ -2922,7 +3551,7 @@ namespace MWAccessibility
 
     std::optional<CrossingPlan> remainingWaterCrossing(const MWWorld::Ptr& player, const CrossingPlan& old)
     {
-        if ((old.mWater <= 0.f && old.mDepth <= 0.f) || old.mPath.empty())
+        if ((old.mWater <= 0.f && old.mDepth <= 0.f && !old.endsInWater()) || old.mPath.empty())
             return std::nullopt;
         auto& world = *MWBase::Environment::get().getWorld();
         const auto surface = walkSurface(world, player);
@@ -2934,9 +3563,12 @@ namespace MWAccessibility
         plan.mDepth = old.mDepth;
         plan.mDiveTurns = old.mDiveTurns;
         plan.mPassage = old.mPassage;
+        plan.mSubmergedStart = old.mSubmergedStart;
         plan.mFromSearch = old.mFromSearch;
+        plan.mOneWay = old.mOneWay;
         plan.mResume = true;
-        if ((plan.mDepth > 0.f && plan.mEffects.mWaterWalking.active()) || world.isSubmerged(player))
+        if ((plan.mDepth > 0.f && plan.mEffects.mWaterWalking.active())
+            || plan.mSubmergedStart != world.isSubmerged(player))
             return std::nullopt;
         // A changed water effect needs a fresh decision about the remaining
         // channel, never a new descent or a second trip across an island.
@@ -2949,7 +3581,8 @@ namespace MWAccessibility
             std::max(surface.mHalf.x(), surface.mHalf.y()) };
         const auto channel = planner.channel();
         const bool wading = world.isOnGround(player) && !world.isSwimming(player) && !world.isWalkingOnWater(player);
-        const auto origin = channelOrigin(channel, plan.mStart, wading);
+        const auto origin
+            = plan.mSubmergedStart ? std::optional(plan.mStart) : channelOrigin(channel, plan.mStart, wading);
         if (!origin)
             return std::nullopt;
         auto last = *origin;
@@ -2987,96 +3620,169 @@ namespace MWAccessibility
             plan.mPath.push_back(*it);
             last = *it;
         }
-        plan.mSeconds = 2.f + (plan.mWater + plan.diveDistance()) / speed;
-        if (!canDive(player, plan))
+        const float toDive = plan.mSubmergedStart ? 0.f : 2.f + plan.mWater / speed;
+        plan.mSeconds = toDive + plan.diveDistance() / speed;
+        if (plan.mDepth > 0.f && !updateDiveEstimate(player, plan, toDive))
             return std::nullopt;
+        refreshLaterDive(player, old, plan);
         return plan;
     }
 
     namespace
     {
-        bool assess(const MWWorld::Ptr& player, CrossingPlan& plan, WalkBlockage::Type& failure,
-            float priorDistance = 0.f, float priorDamage = 0.f)
+        float impactDamage(const MWWorld::Ptr& player, const CrossingPlan& plan, bool jump)
+        {
+            if (plan.mWater > 0.f && !plan.mSlope && !plan.mEffects.mWaterWalking.active())
+                return 0.f;
+            const float height = plan.mDrop + plan.mSill;
+            if (!plan.mSlopeLanding)
+                return predictFallDamage(player, height, jump);
+            // Allow for a second fall all the way from this footing
+            // to water level, even if the rest is a walkable slope.
+            const auto& edge = plan.mApproach.empty() ? plan.mStart : plan.mApproach.back();
+            const float crest = std::max(edge.z() + plan.mTakeoffRise, plan.mLip.z());
+            const float first = crest + plan.mSill - plan.mSlopeLanding->z();
+            return predictFallDamage(player, first, jump) + predictFallDamage(player, height - first, jump);
+        }
+
+        bool assess(
+            const MWWorld::Ptr& player, CrossingPlan& plan, WalkBlockage::Type& failure, float priorDistance = 0.f)
         {
             const auto& world = *MWBase::Environment::get().getWorld();
             const auto& cls = player.getClass();
-            const auto& stats = cls.getCreatureStats(player);
             const float speed = plan.mEffects.mLevitate.active()
                 ? cls.getMaxSpeed(player)
                 : std::min(cls.getWalkSpeed(player), cls.getSwimSpeed(player));
             if (speed <= 0.f || cls.getMaxSpeed(player) <= 0.f || plan.mPath.empty())
-                return false;
-            if (stats.getFatigue().getCurrent() <= 5.f)
             {
-                failure = WalkBlockage::Type::Fatigue;
+                failure = WalkBlockage::Type::Changed;
                 return false;
             }
+            // Use the requested pace to forecast air at a surface dive.
+            // Charging the entire swim at walking speed can consume a
+            // spell on paper long before it actually expires. Keep the
+            // conservative launch budget for a jump or descent.
+            const bool swimmingToDive = plan.mDepth > 0.f && plan.mWater > 0.f && !plan.mEffects.mLevitate.active();
+            const float approachSpeed
+                = swimmingToDive && plan.mDrop == 0.f ? std::max(speed, groundSpeed(player)) : speed;
+            const float surfaceSpeed = swimmingToDive ? std::max(speed, swimSpeed(player)) : speed;
             auto prev = plan.mStart;
             plan.mSeconds = 2.f + priorDistance / speed;
             for (const auto& p : plan.mApproach)
             {
-                plan.mSeconds += (p - prev).length() / speed;
+                plan.mSeconds += (p - prev).length() / approachSpeed;
                 prev = p;
             }
-            const float crest = std::max(prev.z() + plan.mTakeoffRise, plan.mLip.z());
-            // Slowfall only needs to last through contact with the water or
-            // ground. Include travel across the slope and allow for vertical drag.
+            // Time a plain drop under gravity. Charging its vertical distance
+            // at walking or swimming speed can predict death with several
+            // seconds of Slowfall still left at impact. Keep the surveyed
+            // travel allowance for a jumping launch, slope or flight.
+            float descent = 0.f;
             if (plan.mDrop > 0.f)
             {
-                plan.mDescentSeconds = plan.mSeconds + (plan.mPath.front() - prev).length() / speed;
+                const auto leg = plan.mPath.front() - prev;
+                const bool falling = !plan.mSlope && plan.mSill == 0.f && !plan.mEffects.mLevitate.active();
+                descent = falling ? horizontal(leg) / std::max(speed, groundSpeed(player)) + freeFallSeconds(plan.mDrop)
+                                  : leg.length() / speed;
                 const auto slow = plan.mEffects.mSlowFall;
                 if (slow.active() && std::isfinite(slow.mSeconds))
                 {
                     // MovementSolver damps downward inertia after each gravity step.
+                    // Allow for time at terminal speed, bounded by spell duration.
                     const float drag = std::min(1.f, slow.mMagnitude * 0.005f);
                     const float terminal
                         = Constants::GravityUnits * world.getPhysicsFrameRateDt() * (1.f - drag) / drag;
-                    plan.mDescentSeconds += terminal > 0.f ? (plan.mDrop + plan.mSill) / terminal
-                                                           : std::numeric_limits<float>::infinity();
+                    descent += terminal > 0.f ? std::min(slow.mSeconds, (plan.mDrop + plan.mSill) / terminal)
+                                              : slow.mSeconds;
                 }
+                plan.mDescentSeconds = plan.mSeconds + descent;
             }
-            for (const auto& p : plan.mPath)
+            // The final dive may have several turns. Price the swept
+            // underwater leg separately, using the player's swim stance.
+            for (auto it = plan.mPath.begin(); it != plan.mPath.end(); ++it)
             {
-                plan.mSeconds += (p - prev).length() / speed;
-                prev = p;
+                if (static_cast<std::size_t>(plan.mPath.end() - it) == plan.divePoints())
+                {
+                    if (!updateDiveEstimate(player, plan, plan.mSeconds))
+                    {
+                        failure = WalkBlockage::Type::DiveStalled;
+                        return false;
+                    }
+                    plan.mSeconds += plan.mDive.mUnderwater;
+                    break;
+                }
+                const bool landing = plan.mDrop > 0.f && it == plan.mPath.begin();
+                plan.mSeconds += landing ? descent : (*it - prev).length() / surfaceSpeed;
+                prev = *it;
             }
-            if (!canDive(player, plan))
-            {
-                failure = WalkBlockage::Type::Breath;
-                return false;
-            }
-            if (plan.mEffects.mLevitate.active() && !plan.mEffects.mLevitate.covers(plan.mSeconds))
-            {
-                failure = WalkBlockage::Type::Flight;
-                return false;
-            }
+            if (plan.mDrop > 0.f)
+                plan.mDamage = 0.f;
             if (plan.mDrop > 0.f && !plan.mEffects.mSlowFall.covers(plan.mDescentSeconds)
-                && !plan.mEffects.mLevitate.covers(plan.mSeconds)
-                && (plan.mWater == 0.f || plan.mSlope || plan.mEffects.mWaterWalking.active()))
-            {
-                const float height = plan.mDrop + plan.mSill;
-                plan.mDamage = predictFallDamage(player, height);
-                if (plan.mSlopeLanding)
-                {
-                    // Allow for a second fall all the way from this footing
-                    // to water level, even if the rest is a walkable slope.
-                    const float first = crest + plan.mSill - plan.mSlopeLanding->z();
-                    plan.mDamage = predictFallDamage(player, first) + predictFallDamage(player, height - first);
-                }
-                if (plan.mDamage + priorDamage >= stats.getHealth().getCurrent())
-                {
-                    failure = WalkBlockage::Type::LethalDrop;
-                    return false;
-                }
-            }
+                && !plan.mEffects.mLevitate.covers(plan.mSeconds))
+                plan.mDamage = impactDamage(player, plan, plan.mEffects.mJump.covers(plan.mDescentSeconds));
             return true;
+        }
+
+        // A search edge may include the time spent reaching it by some
+        // other path. Time the chosen route from its first actual landing,
+        // keeping a separate allowance for each later launch and impact.
+        void estimateLaterFalls(const MWWorld::Ptr& player, CrossingPlan& plan, std::span<const JourneyStep> onward)
+        {
+            if (!plan.mFurther.mCount || !plan.mEffects.hasTimedEffect() || plan.mPath.empty())
+                return;
+            auto from = plan.mPath.back();
+            float delay = 0.f;
+            const auto add = [&](CrossingPlan later) {
+                later.mStart = from;
+                later.mEffects = plan.mEffects;
+                auto ignored = WalkBlockage::Type::None;
+                if (!assess(player, later, ignored))
+                    return false;
+                plan.mLaterFalls.push_back({ delay + later.mDescentSeconds, impactDamage(player, later, false),
+                    impactDamage(player, later, true) });
+                delay += later.mSeconds;
+                from = later.mPath.back();
+                return true;
+            };
+            for (auto* leg = plan.mDescentGuide.get(); leg && leg->mNext; leg = leg->mNext.get())
+            {
+                const auto& landing = leg->mNext->mLanding;
+                CrossingPlan later;
+                later.mApproach = leg->mOnward;
+                later.mDrop = landing.mDrop;
+                later.mSill = landing.mSill;
+                later.mPath.push_back(landing.mFeet);
+                if (!add(std::move(later)))
+                    return;
+            }
+            const float walk = groundSpeed(player);
+            const float swim = swimSpeed(player);
+            bool wet = false;
+            for (const auto& step : onward)
+            {
+                if (step.mCrossing && step.mCrossing->mDrop > 0.f)
+                {
+                    if (!add(*step.mCrossing))
+                        return;
+                }
+                else
+                {
+                    const float speed = wet || step.mSwimming ? swim : walk;
+                    if (speed <= 0.f)
+                        return;
+                    delay += (step.mPoint - from).length() / speed;
+                }
+                from = step.mPoint;
+                wet = step.mSwimming;
+            }
+            plan.refreshLaterFalls();
         }
 
         // A discontinuity in a sampled edge may be a gap, a drop or a
         // wall. Both launch types must prove a takeoff and an actual landing.
         std::unique_ptr<CrossingPlan> launchAt(const Planner& planner, const CrossingPlan& initial,
-            const osg::Vec3f& from, osg::Vec3f lip, const osg::Vec3f& dir, float distance, float damage,
-            bool obstructed, WalkBlockage::Type& failure)
+            const osg::Vec3f& from, osg::Vec3f lip, const osg::Vec3f& dir, float distance, bool obstructed,
+            WalkBlockage::Type& failure)
         {
             const auto& land = planner.mLand;
             const auto& player = planner.mPlayer;
@@ -3109,7 +3815,7 @@ namespace MWAccessibility
                         plan.mApproach.push_back(plan.mLip);
                         plan.mPath.push_back(*entry);
                         plan.mWater = horizontal(*entry - plan.mLip);
-                        if (!assess(player, plan, failure, distance, damage))
+                        if (!assess(player, plan, failure, distance))
                             return {};
                         return std::make_unique<CrossingPlan>(std::move(plan));
                     }
@@ -3148,7 +3854,7 @@ namespace MWAccessibility
             if (!land.connects(from, edge) || terrainAt(land, edge).mContact != HazardContact::None)
                 return {};
             plan.mApproach.push_back(edge);
-            if (!assess(player, plan, failure, distance, damage))
+            if (!assess(player, plan, failure, distance))
                 return {};
             return std::make_unique<CrossingPlan>(std::move(plan));
         }
@@ -3183,17 +3889,6 @@ namespace MWAccessibility
                 if (plan.mPath.empty() || !plan.mApproach.empty()
                     || (plan.mDepth <= 0.f && !planner.mLand.step(plan.mPath.back(), plan.mPath.back(), true)))
                     return false;
-                const auto& player = planner.mPlayer;
-                if (player.getClass().getCreatureStats(player).getFatigue().getCurrent() <= 5.f)
-                {
-                    failure = WalkBlockage::Type::Fatigue;
-                    return false;
-                }
-                if (!canDive(player, plan))
-                {
-                    failure = WalkBlockage::Type::Breath;
-                    return false;
-                }
                 const auto remaining = remainingWaterCrossing(planner.mPlayer, plan);
                 if (!remaining)
                     return false;
@@ -3202,12 +3897,6 @@ namespace MWAccessibility
             }
             if (!planner.flight(plan) || !assess(planner.mPlayer, plan, failure))
                 return false;
-            const auto& actor = planner.mPlayer.getClass().getCreatureStats(planner.mPlayer);
-            if (plan.mFurther.mCount && plan.mDamage + plan.mFurther.mDamage >= actor.getHealth().getCurrent())
-            {
-                failure = WalkBlockage::Type::LethalDrop;
-                return false;
-            }
             return true;
         }
 
@@ -3291,7 +3980,7 @@ namespace MWAccessibility
             return checkLeg(planner, plan, failure);
         }
 
-        std::optional<CrossingPlan> search(Planner& planner, const CrossingPlan& initial, const CrossingPlan* offered,
+        std::optional<CrossingPlan> search(Planner& planner, CrossingPlan initial, const CrossingPlan* offered,
             JourneyStats& stats, WalkBlockage::Type& failure, WalkGuides guides)
         {
             const auto& land = planner.mLand;
@@ -3302,6 +3991,33 @@ namespace MWAccessibility
             {
                 failure = WalkBlockage::Type::TooFar;
                 return std::nullopt;
+            }
+            DiveSearch passage{ initial.mGoal, planner.mRadius,
+                [&](const auto& from, const auto& to) { return planner.clearPassage(from, to); },
+                [&](const auto& from) { return planner.diveTo(from, Planner::Dive::Passage); } };
+            if (initial.mSubmergedStart)
+            {
+                // Starting below the waterline gives us one connected origin.
+                // A surface mesh cannot describe the opening above a diver.
+                const DiveStart start{ 0, initial.mStart, 0.f };
+                planner.mStats = &stats;
+                const auto connected = passage.find({ &start, 1 }, 768);
+                stats.mDiveOrigins = passage.mOrigins;
+                stats.mDiveExpanded = passage.mExpanded;
+                stats.mDiveObstacles = passage.mBlocked;
+                stats.mDiveClosest = passage.mClosest;
+                stats.mDiveLimited = passage.mLimited;
+                if (!connected)
+                {
+                    failure = passage.mLimited ? WalkBlockage::Type::DiveSearchLimit : WalkBlockage::Type::CannotDive;
+                    return {};
+                }
+                auto plan = initial;
+                plan.mDepth = planner.mDepth;
+                plan.mPassage = true;
+                plan.mPath = std::move(passage.mPath);
+                plan.mDiveTurns = plan.mPath.size() - 1;
+                return remainingWaterCrossing(planner.mPlayer, plan);
             }
             const auto channel = planner.channel();
             unsigned fieldSamples = 0;
@@ -3323,18 +4039,16 @@ namespace MWAccessibility
                     return !swimming && planner.mReachable(p);
                 },
                 [&](const osg::Vec3f& from, const osg::Vec3f& lip, const osg::Vec3f& heading, float before,
-                    float damage, bool obstructed) {
-                    // A dangerous side branch says nothing about the destination.
-                    // Give a safety reason only for a connected proposal.
+                    bool obstructed) {
                     auto local = WalkBlockage::Type::None;
-                    auto step = launchAt(planner, initial, from, lip, heading, before, damage, obstructed, local);
+                    auto step = launchAt(planner, initial, from, lip, heading, before, obstructed, local);
                     if (local != WalkBlockage::Type::None)
                         ++stats.mRejected;
                     return step;
                 },
                 guides, [&](const osg::Vec3f& p) { return planner.route(p, planner.mEnd, amphibious); },
-                [&](const osg::Vec3f& from, const osg::Vec3f& first, const osg::Vec3f& heading, float damage) {
-                    return planner.crossField(from, first, heading, damage, stats, fieldSamples);
+                [&](const osg::Vec3f& from, const osg::Vec3f& first, const osg::Vec3f& heading) {
+                    return planner.crossField(from, first, heading, stats, fieldSamples);
                 } };
 
             // The ordinary walk and pathgrid have already failed. Give
@@ -3342,13 +4056,15 @@ namespace MWAccessibility
             if (!initial.mResume && planner.mDepth == 0.f)
             {
                 const auto walk = findJourney(graph, initial.mStart, planner.mEnd, true, 192, stats);
-                if (!walk.empty())
+                if (!walk.empty() && !offered)
                 {
-                    auto plan = initial;
-                    firstLeg(walk, plan);
-                    plan.mFromSearch = true;
-                    return plan;
+                    firstLeg(walk, initial);
+                    initial.mFromSearch = true;
+                    return initial;
                 }
+                // During confirmation, keep checking the offered crossing
+                // even if a walk has opened since the original proposal.
+                initial.mWalkAround = !walk.empty();
             }
 
             // A map update during the dry search may already have supplied
@@ -3387,7 +4103,7 @@ namespace MWAccessibility
                 dry.mDeepWater = [&](const auto& p) { return land.mDeepWater(p) || graph.mHazard(p); };
                 unsigned unstable = 0;
                 const auto probe = [&](const auto& from, auto& aim) {
-                    return dryLanding(planner, from, aim, graph.mHazard, initial.mEffects.mSlowFall, unstable);
+                    return dryLanding(planner, from, aim, graph.mHazard, initial.mEffects, unstable);
                 };
                 WalkMeshStats checks;
                 const auto rim = [&](auto& from, const auto& dir, bool first) {
@@ -3417,7 +4133,8 @@ namespace MWAccessibility
                         // At launch use the actual measured height instead.
                         landing->mDrop += Constants::sStepSizeUp;
                         if (!slow.active() || std::isfinite(slow.mSeconds))
-                            landing->mDamage = predictFallDamage(planner.mPlayer, landing->mDrop + landing->mSill);
+                            landing->mDamage = predictFallDamage(planner.mPlayer, landing->mDrop + landing->mSill,
+                                initial.mEffects.mJump.active() && !std::isfinite(initial.mEffects.mJump.mSeconds));
                     }
                     return landing;
                 };
@@ -3455,6 +4172,7 @@ namespace MWAccessibility
                 plan.mRim = descent->mLanding.mRim;
                 if (!checkLeg(planner, plan, failure))
                     return {};
+                estimateLaterFalls(planner.mPlayer, plan, {});
                 return plan;
             };
             if (offered && offered->mDescentAim && offered->mWater == 0.f && !offered->mDropsToWater)
@@ -3498,6 +4216,15 @@ namespace MWAccessibility
                     failure = rejection;
             }
 
+            else if (distance > 1.f && offered && offered->mDropsToWater && !offered->mDescentAim)
+            {
+                // A dry first landing may have come from a partial descent
+                // towards the water. Restore those departures for the graph.
+                // A shortcut alone cannot confirm the rest of the journey.
+                auto probe = initial;
+                planner.findDescent(probe, dir, stats);
+            }
+
             std::vector<CrossingPlan> departures;
             for (auto& departure : planner.mDepartures)
             {
@@ -3514,16 +4241,13 @@ namespace MWAccessibility
             // connected to the start, excluding speculative mesh endpoints.
             planner.mStats = &stats;
             graph.mChannels = planner.mChannels;
-            DiveSearch passage{ initial.mGoal, planner.mRadius,
-                [&](const auto& from, const auto& to) { return planner.clearPassage(from, to); },
-                [&](const auto& from) { return planner.diveTo(from, Planner::Dive::Passage); } };
             if (planner.mDepth > 0.f && !initial.mEffects.mLevitate.active())
                 graph.mDive = &passage;
             // Confirming a series of descents still requires fresh checks
             // of every connection. Do not retry the unrelated surface
             // search that failed to find a way off the upper terrace.
             Journey journey;
-            if (!offered || !offered->mDropsToWater)
+            if (!offered || !offered->mDropsToWater || !offered->mDescentAim)
                 journey = findJourney(graph, initial.mStart, planner.mEnd, false, 768, stats, departures);
             // A high rim can be separated from the water by a rail on
             // every direct approach. Water reached from a different bank
@@ -3561,11 +4285,10 @@ namespace MWAccessibility
                     WalkMeshStats lower;
                     unsigned unstable = 0;
                     const auto dryProbe = [&](const auto& from, auto& aim) {
-                        return dryLanding(planner, from, aim, graph.mHazard, initial.mEffects.mSlowFall, unstable);
+                        return dryLanding(planner, from, aim, graph.mHazard, initial.mEffects, unstable);
                     };
                     auto chain = findLowerBank(
                         *guides.mGround, dry, initial.mStart, planner.mEnd, guides.mRoute, probe, dryProbe, lower);
-                    float priorDamage = 0.f;
                     auto from = initial.mStart;
                     for (auto& side : chain)
                     {
@@ -3573,14 +4296,14 @@ namespace MWAccessibility
                         auto plan = descentPlan(side, last);
                         plan.mStart = from;
                         auto rejection = WalkBlockage::Type::None;
-                        if (!assess(planner.mPlayer, plan, rejection, 0.f, priorDamage))
+                        if (!assess(planner.mPlayer, plan, rejection))
                         {
                             terraces.clear();
                             ++stats.mRejected;
                             break;
                         }
                         from = plan.mPath.front();
-                        priorDamage += std::max(plan.mDamage, side.mLanding.mDamage);
+                        plan.mDamage = std::max(plan.mDamage, side.mLanding.mDamage);
                         terraces.push_back(std::move(plan));
                     }
                     stats.mLimited |= lower.mLimited;
@@ -3606,10 +4329,11 @@ namespace MWAccessibility
             if (!journey.empty())
             {
                 auto plan = initial;
-                firstLeg(journey, plan);
+                const auto onward = firstLeg(journey, plan);
                 plan.mFromSearch = true;
                 if (plan.mPath.empty())
                     return plan;
+                std::optional<CrossingPlan> laterDive;
                 if (journey.back().mSwimming)
                 {
                     const bool throughWater = !passage.mPath.empty();
@@ -3626,33 +4350,33 @@ namespace MWAccessibility
                         leg.mPassage = throughWater;
                         leg.mPath.insert(leg.mPath.end(), passage.mPath.begin(), passage.mPath.end());
                     };
-                    if (plan.mPath.back() == journey.back().mPoint)
+                    if (onward.empty())
                         appendDive(plan);
                     else
                     {
-                        // Do not invite a one-way drop onto a lower terrace
-                        // when the subsequent dive already fails the breath
-                        // check. Include the approach in the spell countdown,
-                        // but leave the second decision for the actual landing.
-                        auto dive = initial;
-                        for (const auto& step : journey)
-                        {
-                            if (const auto& crossing = step.mCrossing)
-                            {
-                                dive.mPath.insert(
-                                    dive.mPath.end(), crossing->mApproach.begin(), crossing->mApproach.end());
-                                dive.mPath.insert(dive.mPath.end(), crossing->mPath.begin(), crossing->mPath.end());
-                            }
-                            else
-                                dive.mPath.push_back(step.mPoint);
-                        }
-                        appendDive(dive);
-                        if (!assess(planner.mPlayer, dive, failure))
-                            return std::nullopt;
+                        // Price the later dive separately. Its first stroke
+                        // starts at the end of the checked surface route.
+                        laterDive.emplace(initial);
+                        laterDive->mStart = journey.back().mPoint;
+                        appendDive(*laterDive);
                     }
                 }
                 if (checkLeg(planner, plan, failure))
+                {
+                    estimateLaterFalls(planner.mPlayer, plan, onward);
+                    if (laterDive)
+                    {
+                        const float walk = groundSpeed(planner.mPlayer);
+                        const float swim = swimSpeed(planner.mPlayer);
+                        if (walk <= 0.f || swim <= 0.f)
+                            return std::nullopt;
+                        const float toDive = plan.mSeconds + onwardSeconds(onward, plan.mPath.back(), walk, swim);
+                        if (!updateDiveEstimate(planner.mPlayer, *laterDive, toDive))
+                            return std::nullopt;
+                        plan.mDive = laterDive->mDive;
+                    }
                     return plan;
+                }
             }
             if (!offered)
                 if (auto descent = dryDescent())
@@ -3665,27 +4389,104 @@ namespace MWAccessibility
         }
     }
 
+    std::optional<CrossingPlan> directCrossing(const MWWorld::Ptr& player, const osg::Vec3f& goal)
+    {
+        auto& world = *MWBase::Environment::get().getWorld();
+        if (!world.getRayCasting() || !player.isInCell() || !world.isOnGround(player) || world.isSwimming(player)
+            || world.isFlying(player))
+            return {};
+        const auto start = player.getRefData().getPosition().asVec3();
+        auto direction = goal - start;
+        direction.z() = 0.f;
+        const float distance = direction.normalize();
+        if (distance < 1.f)
+            return {};
+        const auto land = walkSurface(world, player);
+        const float radius = std::max(land.mHalf.x(), land.mHalf.y());
+        CrossingPlan plan;
+        plan.mOneWay = true;
+        plan.mStart = start;
+        plan.mCell = player.getCell();
+        plan.mGoal = goal;
+        plan.mEffects = crossingEffects(player);
+
+        // Probe only along the requested bearing. A wall, missing support
+        // or a different hazard on the approach still blocks the attempt.
+        std::deque<osg::Vec3f> path;
+        auto previous = start;
+        for (float d = 16.f; d <= std::min(distance, 1024.f); d += 16.f)
+        {
+            auto next = land.step(previous, previous + direction * 16.f, true);
+            if (!next)
+                break;
+            path.push_back(*next);
+            previous = *next;
+        }
+        const auto field = terrainFrom(player, land, start, path, plan, false);
+        if (field == TerrainRoute::Offer)
+        {
+            CrossingPlan detour;
+            plan.mWalkAround = checkTerrain(player, path, detour) == TerrainRoute::Detour;
+            plan.mGoal = goal;
+            return plan;
+        }
+        if (field != TerrainRoute::Clear)
+            return {};
+        plan.mApproach.clear();
+        const WalkReach unused;
+        Planner planner{ world, player, land, unused, goal, 0.f, radius };
+        JourneyStats stats;
+        WalkBlockage::Type failure = WalkBlockage::Type::None;
+        if ((!planner.gap(plan, direction) && !planner.ledge(plan, start, direction, 0, stats))
+            || !checkLeg(planner, plan, failure))
+            return {};
+        if (!world.getNavigator())
+            return plan;
+        const auto walk = planner.route(start, goal, DetourNavigator::Flag_walk);
+        CrossingPlan terrain;
+        plan.mWalkAround = !walk.empty() && (walk.back() - goal).length() < radius
+            && checkTerrain(player, walk, terrain) == TerrainRoute::Clear;
+        previous = start;
+        for (const auto& wp : walk)
+        {
+            if (!plan.mWalkAround)
+                break;
+            const auto floor = land.follow(previous, wp);
+            if (!floor)
+                plan.mWalkAround = false;
+            else
+                previous = *floor;
+        }
+        return plan;
+    }
+
     WalkBlockage::Type reassessTakeoff(const MWWorld::Ptr& player, CrossingPlan& plan, bool& revised)
     {
         using Reason = WalkBlockage::Type;
         // The driver has consumed the approach. Time spent waiting or going
         // around an obstacle cannot shorten the flight or swim ahead.
-        const auto original = plan.mEffects;
-        const float seconds = plan.mSeconds;
-        const float descent = plan.mDescentSeconds;
-        const float damage = plan.mDamage;
+        const auto original = plan;
         plan.mStart = player.getRefData().getPosition().asVec3();
         plan.mEffects = crossingEffects(player);
         Reason failure = Reason::Changed;
-        const bool safe = assess(player, plan, failure, 0.f, plan.mFurther.mDamage);
-        revised = plan.mDamage > damage
-            || original.lostProtection(plan.mEffects, seconds, descent, plan.mSeconds, plan.mDescentSeconds);
+        if (!plan.crossesField() && !assess(player, plan, failure))
+            return failure;
+        failure = checkCrossingStart(player, plan);
+        if (failure != Reason::None)
+            return failure;
+        updateCrossingRisk(player, plan);
+        refreshLaterDive(player, original, plan);
+        plan.refreshLaterFalls();
+        revised = plan.riskIncreased(original)
+            || original.mEffects.lostProtection(
+                plan.mEffects, original.mSeconds, original.mDescentSeconds, plan.mSeconds, plan.mDescentSeconds);
+        const auto duration = [](const CrossingEffect& effect) { return effect.active() ? effect.mSeconds : 0.f; };
         Log(Debug::Info) << "[a11y] autowalk takeoff assessment seconds=" << plan.mSeconds
-                         << " descent=" << plan.mDescentSeconds << " slowfall=" << plan.mEffects.mSlowFall.mSeconds
-                         << " flight=" << plan.mEffects.mLevitate.mSeconds
-                         << " breathing=" << plan.mEffects.mWaterBreathing.mSeconds
-                         << " damage=" << plan.mDamage << " revised=" << revised << " viable=" << safe;
-        return safe ? Reason::None : failure;
+                         << " descent=" << plan.mDescentSeconds << " slowfall=" << duration(plan.mEffects.mSlowFall)
+                         << " flight=" << duration(plan.mEffects.mLevitate)
+                         << " breathing=" << duration(plan.mEffects.mWaterBreathing) << " damage=" << plan.mDamage
+                         << " laterDamage=" << plan.mFurther.mDamage << " revised=" << revised;
+        return Reason::None;
     }
 
     std::optional<CrossingPlan> planJourney(const MWWorld::Ptr& player, const osg::Vec3f& goal, bool submerged,
@@ -3712,7 +4513,8 @@ namespace MWAccessibility
             plan.mCell = player.getCell();
             plan.mEffects = crossingEffects(player);
             plan.mResume = world.isSwimming(player);
-            if (plan.mResume ? (world.isSubmerged(player) || !land.mDeepWater(start))
+            plan.mSubmergedStart = plan.mResume && world.isSubmerged(player);
+            if (plan.mResume ? ((!submerged && plan.mSubmergedStart) || !land.mDeepWater(start))
                              : (!world.isOnGround(player) && !world.isFlying(player)))
             {
                 failure = WalkBlockage::Type::NoFooting;
@@ -3744,9 +4546,19 @@ namespace MWAccessibility
                 planner.mDepth = *level - goal.z();
                 planner.mEnd.z() = *level - 2 * land.mHalf.z();
             }
-            return search(planner, plan, offered, stats, failure, guides);
+            return search(planner, std::move(plan), offered, stats, failure, guides);
         };
         auto plan = run();
+        // Keep a measured jump or drop available without an onward
+        // connection. Never substitute one for a failed dive, an ascent
+        // or a different pending decision.
+        if (!plan && !offered && !submerged && isIncompleteRoute(failure)
+            && goal.z() <= start.z() + Constants::sStepSizeUp)
+        {
+            if (auto local = directCrossing(player, goal);
+                local && (local->mGap > 0.f || (local->mDrop > 0.f && start.z() - goal.z() > MWPhysics::sStepSizeDown)))
+                plan = std::move(local);
+        }
         if (plan)
             failure = WalkBlockage::Type::None;
         else if (failure == WalkBlockage::Type::None)
@@ -3767,7 +4579,8 @@ namespace MWAccessibility
                          << " breath=" << actor.getTimeToStartDrowning() << " slowfall=" << effects.mSlowFall.mMagnitude
                          << " slowfallSeconds=" << (effects.mSlowFall.active() ? effects.mSlowFall.mSeconds : 0.f)
                          << " waterWalking=" << effects.mWaterWalking.active()
-                         << " waterBreathing=" << effects.mWaterBreathing.active()
+                         << " waterBreathing=" << effects.mWaterBreathing.active() << " breathingSeconds="
+                         << (effects.mWaterBreathing.active() ? effects.mWaterBreathing.mSeconds : 0.f)
                          << " levitating=" << effects.mLevitate.active() << " expanded=" << stats.mExpanded
                          << " risers=" << stats.mRisers << " expandedWater=" << stats.mExpandedWater
                          << " fineSteps=" << stats.mFineSteps << " seams=" << stats.mSeams

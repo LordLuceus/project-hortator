@@ -5,7 +5,7 @@
   "kind": "door",
   "record": "ex_vivec_grate_01",
   "tolerance": 3,
-  "timeout": 45,
+  "timeout": 100,
   "crossings": [],
   "doorExit": true
 }

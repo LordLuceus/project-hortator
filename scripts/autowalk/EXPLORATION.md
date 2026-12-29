@@ -288,8 +288,14 @@ confirmed crossing does not count. A generic retry jump makes both `run` and
 `report` exit nonzero. `damage_without_hit` lists health loss with no recorded
 combat hit. `over_estimate` narrows this to losses beyond the summed
 confirmed damage estimates, including losses on trips with no confirmation.
-Old logs with missing estimates are excluded from this check. Check the
-warning and trace before attributing a cause.
+In `evidence.json`, `accepted_risks` lists the risk codes from the
+confirmations in order. `confirmed_risk` is the summed damage estimate.
+It includes the last confirmed outbound drowning estimate once a dive
+begins. A later dive still needs a decision. The manual swim back to air
+takes place after arrival. A missing estimate, unknown damage rate or
+ongoing damage on the landing leaves the total null and excludes the
+journey from this comparison. Check the warning and trace before
+attributing a cause.
 
 ### Replaying failures
 
@@ -686,7 +692,7 @@ in `evidence.json` in order. Counts include refreshes and rechecks.
 
 - `bank_forecasts`, `bank_landings` and `bank_connections` distinguish
   simulated falls, possible landings and those with a checked walk to
-  the edge and an acceptable risk estimate. They cover drops from the
+  the edge. A lethal estimate can still produce an offer. These cover drops from the
   current level. For lower terraces, `lower_banks` counts banks found
   and `lower_drops` counts descents in the checked chains.
 - `water_entries` counts transitions into swimming that were added to
@@ -829,15 +835,20 @@ For a foot caught on the bottom, `autowalk surface obstruction`
 includes `wading=1`. A detour adds one supported step in the same
 channel after a movement preview. It can rejoin a long leg nearby
 or bypass one blocked surface turn. It cannot change the approved
-dive point or underwater turns, or spend time on a timed effect. The
-`autowalk wading step` line counts directions tried, departures
+dive point or underwater turns. A delay can use up Water Breathing.
+Check the new estimate before the dive. The `autowalk wading step`
+line counts directions tried, departures
 that reached the physics preview and attempts to rejoin the path.
 A sideways or slightly backward step still needs a clear return.
 If it would cut the same corner on the way back, the walker can
 keep the offset past the turn and check both legs of that return.
 If another swimmer blocks the surface leg before a dive, both
 the detour and the return to the original heading must stay at
-the surface. Preserve the dive start and every underwater turn.
+the surface. If a second swimmer blocks the first sideways stroke,
+`changeSide=1` records a single attempt on the other side of the
+same obstruction. After completing a turn, the player can also take
+a shorter checked leg back to the original channel. Preserve the
+dive start and every underwater turn.
 
 For a detour in the shallows, `autowalk wading approach` records
 the point count and the first turn. On the way out of the water,
@@ -903,10 +914,15 @@ Compare `from` with the
 predicted horizontal `contact`. If the route still leads into deep water
 at the same spot, look for `AutoWalkDeepWater` and `check=turn`.
 
-For a short dive from the surface, `autowalk direct dive` gives the distance,
-swim speed, available breath and whether there is time to get back. If the
-direct check fails, the search can still try a surface swim to a closer
-dive point.
+For a short dive from the surface, the search can try a closer dive
+point while retaining a clear direct descent as an option. A shortage
+of air prompts a decision. It does not rule out that descent.
+`autowalk dive estimate` records `toDive`, `underwater`, `surface`,
+ordinary `breath` and Water Breathing at the warning and at the dive
+(`breathing` and `coverage`). Compare these estimates with
+`autowalk diving` and the change in `walkSeconds` since confirmation.
+The [crossing checks](crossings/README.md#choosing-a-dangerous-crossing-mw-45)
+also measure an immediate attempt to surface after auto-walk ends.
 
 If a new Water Walking effect leaves too little headroom on a swim,
 `autowalk remaining channel blocked` records the endpoints of the failed
@@ -933,8 +949,11 @@ The reason identifies the first difference found. Compare
 `currentSeconds`. A longer duration can change whether a spell will
 last long enough. If there is no replacement proposal, the current
 numbers are zero. If a complete ordinary walk has become available
-from the start, the player hears about the alternative and can start
-a fresh walk.
+from the start, the player hears about the alternative. If the original
+crossing still checks out, the player can confirm it or cancel and
+start a fresh walk. A change in the actual risk before takeoff can also
+trigger a new decision. Compare `autowalk takeoff assessment` with the
+latest confirmation, including the cost of any later falls.
 
 If the player finds footing short of the last swim point,
 `autowalk wading exit` records the remaining distance, rise, support
@@ -944,7 +963,7 @@ On a confirmed approach, `detour on dry approach` records a correction away from
 the final run-up. Another correction requires walking farther along the approach
 than the maximum length a detour can add. The planner requires a supported walk
 with no damaging terrain. It keeps the approved crossing and skips this correction
-for a gap, a sill, damaging ground or a spell that could affect the crossing.
+for a gap, a sill, damaging ground, Water Walking or Levitation.
 On a long straight stretch a detour around a person or creature must
 rejoin the slope before the same bank or before the final turns leading
 to a drop. `approach occupied` records the position, the number of

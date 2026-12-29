@@ -10,10 +10,11 @@ local deckReady = false
 
 -- A real collision surface over deep water. Both versions have the
 -- same stepped approach. Only the longer one supports the full runout.
-local function deckRow(cell, row, rise)
+local function deckRow(cell, row, rise, sideRise)
     for i = -2, 2 do
         local box = world.createObject('crate_01')
-        box:teleport(cell, util.vector3(36100 + 62 * i, -75900 + 62 * row, 168 + rise))
+        local height = i ~= 0 and sideRise or rise
+        box:teleport(cell, util.vector3(36100 + 62 * i, -75900 + 62 * row, 168 + height))
     end
 end
 
@@ -27,8 +28,10 @@ return {engineHandlers = {onUpdate = function(dt)
             end
             deckReady = true
         elseif deckReady and t >= 5.04 then
-            -- After planning, add a lip too high for an ordinary step.
-            deckRow(player.cell, 6, 37)
+            -- A glancing approach at a crate seam can clear the lip
+            -- on foot. Keep the centre unchanged and raise the sides
+            -- just enough to rule out the detour.
+            deckRow(player.cell, 6, 37, 40)
             print('Collision raised step', lastRow)
             lastRow = nil
         end

@@ -62,7 +62,8 @@ namespace MWAccessibility
         // Damage per second as the script declares it. Note this is the
         // author's number, not a prediction of what the player will actually
         // lose (resistances, armour and script conditions all apply), so it is
-        // used only to RANK severity, never spoken as a health figure.
+        // used for ranking. Auto-walk can estimate exposure time and loss
+        // for its warning. A missing numeric rate leaves the cost unknown.
         float mDamagePerSecond = 0.f;
 
         bool isHazard() const { return mContact != HazardContact::None; }

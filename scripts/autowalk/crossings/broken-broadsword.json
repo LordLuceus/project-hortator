@@ -1,0 +1,10 @@
+{
+  "cell": "4,-19",
+  "start": [36420.21, -147481.31, 16.25],
+  "kind": "object",
+  "record": "T_Imp_Legion_BroadswordBroken01",
+  "target": [40272, -144882, -870.235],
+  "tolerance": 3,
+  "timeout": 120,
+  "crossings": ["repeat", "confirm", "repeat", "confirm"]
+}

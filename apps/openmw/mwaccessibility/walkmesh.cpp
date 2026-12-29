@@ -1077,7 +1077,7 @@ namespace MWAccessibility
                     std::shared_ptr<const DescentGuide> guide;
                     if (mToWater.empty())
                         guide = std::make_shared<DescentGuide>(
-                            DescentGuide{ *b, std::nullopt, std::move(onward), tail.mGuide });
+                            DescentGuide{ *b, std::nullopt, std::move(onward), tail.mGuide, *landing });
                     else
                     {
                         auto& chain = mToWater[link.mFrom];
@@ -1275,7 +1275,7 @@ namespace MWAccessibility
                     risk = cost;
                     best = WalkDescent{ std::move(path), aim, *landing, further,
                         std::make_shared<DescentGuide>(
-                            DescentGuide{ aim, dir, std::move(onward), std::move(nextGuide) }) };
+                            DescentGuide{ aim, dir, std::move(onward), std::move(nextGuide), *landing }) };
                     if (risk <= 0.f)
                         return best;
                 }
@@ -1469,6 +1469,7 @@ namespace MWAccessibility
             return {};
 
         std::optional<WalkDescent> result;
+        std::shared_ptr<DescentGuide> previous;
         for (auto* leg = guide.get(); leg; leg = leg->mNext.get())
         {
             auto lip = pos;
@@ -1495,13 +1496,19 @@ namespace MWAccessibility
             if (!walk(leg->mOnward))
                 return {};
             ++stats.mJoined;
+            // Keep the new landing heights for the timed protection
+            // estimate without changing the guide under review.
+            auto checked = std::make_shared<DescentGuide>(*leg);
+            checked->mLanding = *landing;
             if (!result)
-                result = WalkDescent{ approach, aim, *landing, {}, guide };
+                result = WalkDescent{ approach, aim, *landing, {}, checked };
             else
             {
+                previous->mNext = checked;
                 ++result->mFurther.mCount;
                 result->mFurther.mDamage += landing->mDamage;
             }
+            previous = std::move(checked);
         }
         if (!reached(pos))
             return {};

@@ -28,6 +28,7 @@ class Case:
     walk: bool = False
     burden: int = 0
     start: tuple = ()
+    target: tuple = ()
     fatigue: int = 200
     short_breath: bool = False
     query_nodes: int = 0
@@ -38,10 +39,91 @@ class Case:
     pier: int = 0
     duration: int = 0
     swimmer: tuple = ()
+    intercept: bool = False
     bystander: tuple = ()
+    health: int = 0
+    warning: str = ""
+    speed: int = 100
+    expect_drowning: bool = False
 
 
 CASES = {
+    "broadsword": Case("broken-broadsword", walk=True, calm_npcs=True),
+    "broadsword-short": Case("broken-broadsword", "WaterBreathing", duration=12, walk=True, calm_npcs=True),
+    "broadsword-partial": Case("broken-broadsword", "WaterBreathing", duration=70, walk=True, calm_npcs=True),
+    "broadsword-long": Case("broken-broadsword", "WaterBreathing", duration=180, walk=True, calm_npcs=True),
+    "broadsword-swimmer": Case("broken-broadsword", walk=True, calm_npcs=True, swimmer=(39955, -145025)),
+    "para-ad-swimmer": Case("para-ad", calm_npcs=True, swimmer=(40889, -380201)),
+    "broadsword-intercept": Case("broken-broadsword", walk=True, calm_npcs=True,
+                                 swimmer=(39955, -145025), intercept=True),
+    "para-ad-intercept": Case("para-ad", calm_npcs=True, swimmer=(40889, -380201), intercept=True),
+    "broadsword-cancel": Case("broken-broadsword", choices=("cancel",), result="cancelled", walk=True),
+    "broadsword-hill": Case("broken-broadsword", walk=True, calm_npcs=True, start=(36666.1, -147325, 120.68)),
+    "para-ad-interrupt": Case("para-ad", choices=("confirm", "interrupt"), result="cancelled",
+                              calm_npcs=True, warning="drown"),
+    "para-ad-short": Case("para-ad", "WaterBreathing", duration=12, calm_npcs=True, warning="drown"),
+    "para-ad-partial": Case("para-ad", "WaterBreathing", duration=25, calm_npcs=True),
+    "para-ad-long": Case("para-ad", "WaterBreathing", duration=180, calm_npcs=True),
+    "para-ad-return-risk": Case("para-ad", health=4, calm_npcs=True, warning="likely to drown on the way back"),
+    "para-ad-loaded": Case("para-ad", walk=True, speed=35, burden=45, calm_npcs=True, expect_drowning=True,
+                           warning="likely to drown before reaching"),
+    "para-ad-drown": Case("para-ad", short_breath=True, walk=True, calm_npcs=True, health=8, result="death",
+                          warning="drown before reaching"),
+    "high-delay": Case("high", "long", ("long-delay", "confirm"), result="death", health=10, duration=22),
+    "high-delay-cancel": Case("high", "long", ("delay", "cancel"), result="cancelled", health=10, duration=15),
+    "isolated": Case("isolated", choices=("confirm",), result="stopped", warning="This crossing only"),
+    "isolated-direct": Case("isolated", choices=("direct", "confirm"), health=8, result="death",
+                            warning="fall is likely to kill"),
+    "choice-lethal": Case("choice-lava", choices=("direct", "confirm"), health=4, result="death",
+                           warning="ground is likely to kill"),
+    "choice-around": Case("choice-lava", choices=("direct", "walk-around"), health=4, dry=True,
+                           warning="ground is likely to kill"),
+    "detour-direct": Case("detour", choices=("direct", "cancel"), result="cancelled", warning="This crossing only"),
+    "detour-direct-go": Case("detour", choices=("direct", "confirm"), result="stopped", warning="This crossing only"),
+    "high-lethal": Case("high", health=10, result="death", warning="fall is likely to kill"),
+    "high-cancel": Case("high", choices=("cancel",), health=10, result="cancelled", warning="fall is likely to kill"),
+    "high-interrupt": Case("high", choices=("confirm", "interrupt"), health=10, result="death",
+                           warning="fall is likely to kill"),
+    "high-protected": Case("high", "SlowFall", health=10),
+    "high-covered": Case("high", "long", duration=12, health=10),
+    "high-expires-early": Case("high", "Levitate", duration=3, warning="Levitation may end"),
+    "high-expire": Case("high", "long", duration=4, health=10, result="death", warning="fall is likely to kill"),
+    "high-jump-expire": Case("high", "Jump", duration=3, health=10, result="death", warning="fall is likely to kill"),
+    "high-fly-expire": Case("high", "Levitate", duration=5, warning="Levitation may end"),
+    "high-fly-lethal": Case("high", "Levitate", duration=5, health=5, result="death", warning="Levitation may end"),
+    # Keep the entire arrival tolerance underwater after flight ends.
+    "dive-fly-expire": Case("dive", "Levitate", duration=5, warning="Levitation may end",
+                            target=(36100, -75532, -240)),
+    "tower-lethal": Case("ebon-pearl", health=8, jumps=1, result="death", warning="fall is likely to kill"),
+    "tower-lethal-cancel": Case("ebon-pearl", choices=("cancel",), health=8, result="cancelled",
+                         warning="fall is likely to kill"),
+    "lava-lethal": Case("lava-contact", health=4, result="death", warning="ground is likely to kill"),
+    "lava-landing": Case("lava-landing", choices=("direct", "confirm"), health=4, result="death",
+                         warning="one second on the ground"),
+    "lava-landing-cancel": Case("lava-landing", choices=("direct", "cancel"), result="cancelled",
+                                warning="stops on Lava"),
+    "lava-end": Case("lava-end", choices=("direct", "confirm"), result="stopped", warning="stops on Lava"),
+    "lava-end-cancel": Case("lava-end", choices=("cancel",), result="cancelled", warning="stops on Lava"),
+    "lava-cancel": Case("lava-contact", choices=("cancel",), health=4, result="cancelled",
+                         warning="ground is likely to kill"),
+    "island-collapse": Case("vivec-island", "collapse", fatigue=1, health=3, result="death", warning="exhausted"),
+    "island-exhausted": Case("vivec-island", fatigue=1, choices=("cancel",), result="cancelled", warning="exhausted"),
+    "island-exhausted-go": Case("vivec-island", fatigue=1, warning="exhausted"),
+    "slip": Case("slip", result="safe-stop"),
+    "attack": Case("attack", "attack", ("confirm", "confirm"), walk=True),
+    "attack-cancel": Case("attack", "attack", ("confirm", "cancel"), result="cancelled", walk=True),
+    "tall-terraces": Case("tall-terraces", choices=("confirm", "cancel"), result="cancelled", health=12,
+                          warning="Together, these falls"),
+    "tall-terraces-lethal": Case("tall-terraces", choices=("confirm", "confirm"), result="death", health=12,
+                                 warning="Together, these falls"),
+    "tall-terraces-protected": Case("tall-terraces", "SlowFall", ("confirm", "confirm"), health=12),
+    "tall-terraces-timed": Case("tall-terraces", "long", ("confirm", "confirm"), health=5, duration=45),
+    "tall-terraces-delay": Case("tall-terraces", "long", ("long-delay", "cancel"), result="cancelled",
+                                health=5, duration=38),
+    "tall-terraces-delay-first": Case("tall-terraces", "long", ("long-delay", "confirm", "cancel"),
+                                      result="cancelled", health=5, duration=38),
+    "tall-terraces-expire": Case("tall-terraces", "Jump", ("confirm", "confirm"), result="death", health=12,
+                                 duration=3, warning="Together, these falls"),
     # Uphill returns found by the exploration runner. No intermediate
     # points, approvals or jumps. All must stay dry all the way.
     "buckmoth": Case("buckmoth", choices=(), dry=True),
@@ -140,6 +222,8 @@ CASES = {
     "saltrice": Case("saltrice"),
     "plantation": Case("plantation"),
     "guard-tower": Case("guard-tower", choices=("confirm", "confirm")),
+    "guard-tower-cover": Case("guard-tower", "WaterBreathing", ("confirm", "confirm"),
+                              short_breath=True, duration=60),
     "tel-aruhn-entry": Case("tel-aruhn-entry", dry=True),
     # These slopes need a walk beyond the initially loaded tiles.
     "abaelun": Case("abaelun", choices=(), dry=True, tiles=96),
@@ -172,7 +256,7 @@ CASES = {
                               start=(51571.1, -143211.2, 1450)),
     "kreshweed-landing-cancel": Case("ebon-kreshweed", "restart", ("cancel",), "cancelled",
                                      walk=True, burden=45, start=(51571.1, -143211.2, 1450)),
-    "kreshweed-landing-low": Case("ebon-kreshweed", "wounded", (), "unreachable",
+    "kreshweed-landing-low": Case("ebon-kreshweed", "wounded", ("cancel",), "cancelled", warning="likely to kill",
                                   walk=True, burden=45, start=(51571.1, -143211.2, 1450)),
     "kreshweed-restart": Case("ebon-kreshweed", "restart", walk=True, burden=45,
                               start=(51334.4, -143211.2, 1287.6)),
@@ -182,8 +266,8 @@ CASES = {
     "kreshweed-no-run": Case("ebon-kreshweed", "SlowFall", jumps=1, walk=True),
     "kreshweed-listen": Case("ebon-kreshweed", "spell", ("repeat",) * 6 + ("cancel",),
                              "cancelled", walk=True, burden=45),
-    "kreshweed-expire": Case("ebon-kreshweed", "spell", ("advance",) * 10 + ("confirm", "cancel"),
-                             "cancelled", walk=True, burden=45),
+    "kreshweed-expire": Case("ebon-kreshweed", "spell", ("advance",) * 10 + ("confirm",), jumps=1,
+                             walk=True, burden=45),
     "kreshweed-long": Case("ebon-kreshweed", "long", jumps=1, walk=True, burden=45),
     "kreshweed-spell": Case("ebon-kreshweed", "spell", jumps=1, walk=True, burden=45),
     "tower-spell": Case("ebon-pearl", "spell", jumps=1, walk=True, burden=45),
@@ -193,7 +277,7 @@ CASES = {
     "kreshweed-loaded-run": Case("ebon-kreshweed", "SlowFall", jumps=1, burden=45),
     "kreshweed-heavy": Case("ebon-kreshweed", "SlowFall", (), "unreachable", walk=True, burden=75),
     "kreshweed-cancel": Case("ebon-kreshweed", "SlowFall", ("cancel",), "cancelled"),
-    "kreshweed-unprotected": Case("ebon-kreshweed", choices=(), result="unreachable"),
+    "kreshweed-unprotected": Case("ebon-kreshweed", choices=("cancel",), result="cancelled", warning="You may die"),
     "tower": Case("ebon-pearl", "SlowFall", jumps=1),
     # The same start below the Plaza used for the limited exit search
     # in the collision suite. Wait for the banks and ramps to load.
@@ -205,7 +289,7 @@ CASES = {
     "clovis-gold": Case("clovis-gold", calm_npcs=True),
     "remote-crate": Case("remote-crate", calm_npcs=True),
     "overgrown-chest": Case("overgrown-chest", calm_npcs=True),
-    "para-ad": Case("para-ad", choices=(), result="unreachable", calm_npcs=True),
+    "para-ad": Case("para-ad", calm_npcs=True, warning="drown"),
     "para-ad-breathe": Case("para-ad", "WaterBreathing", calm_npcs=True),
     "baris": Case("baris", calm_npcs=True),
     "baris-entrance": Case("baris", start=(0.7836073, -130.80542, -37.847542), calm_npcs=True),
@@ -217,28 +301,35 @@ CASES = {
     "baris-barrel": Case("baris", start=(86.9233856, -591.920227, -8.11860657), calm_npcs=True),
     "baris-surface": Case("baris", start=(504.758179, -593.758606, -214.47258), calm_npcs=True),
     "baris-cancel": Case("baris", choices=("repeat", "repeat", "cancel"), result="cancelled", calm_npcs=True),
-    "baris-air": Case("baris", choices=(), result="unreachable", short_breath=True, calm_npcs=True),
+    "baris-air": Case("baris", warning="drown", short_breath=True, calm_npcs=True),
     "baris-breathe": Case("baris", "WaterBreathing", short_breath=True, calm_npcs=True),
     "narsis-kollop": Case("narsis-kollop", calm_npcs=True),
     "narsis-cancel": Case("narsis-kollop", choices=("cancel",), result="cancelled", dry=True, calm_npcs=True),
     "vassamsi": Case("vassamsi", calm_npcs=True),
     "mudan": Case("mudan", calm_npcs=True),
     "vivec-dive": Case("vivec-dive", choices=()),
-    "vivec-dive-air": Case("vivec-dive", choices=(), result="unreachable", short_breath=True),
+    "vivec-dive-air": Case("vivec-dive", warning="drown", short_breath=True),
     "vivec-dive-breathe": Case("vivec-dive", "WaterBreathing", choices=(), short_breath=True),
+    "pearl-under": Case("pearl-dive", start=(46375, -142350, -220), short_breath=True, warning="drown"),
+    "pearl-under-cancel": Case("pearl-dive", start=(46375, -142350, -220), short_breath=True, warning="drown",
+                               choices=("cancel",), result="cancelled"),
+    "pearl-under-breathe": Case("pearl-dive", "WaterBreathing", start=(46375, -142350, -220), short_breath=True,
+                                choices=()),
     "pearl-dive": Case("pearl-dive", choices=()),
-    "pearl-dive-air": Case("pearl-dive", choices=(), result="unreachable", short_breath=True),
+    "pearl-dive-air": Case("pearl-dive", warning="drown", short_breath=True),
     "pearl-dive-breathe": Case("pearl-dive", "WaterBreathing", choices=(), short_breath=True),
     "tower-water": Case("ebon-pearl", "restart", start=(48493.23, -141428.047, -120.773)),
-    "ministry-drop": Case("ministry-drop", choices=(), result="unreachable"),
+    "ministry-drop": Case("ministry-drop", choices=("cancel",), result="cancelled", warning="fall is likely to kill"),
+    "ministry-lethal": Case("ministry-drop", jumps=1, result="death", warning="fall is likely to kill"),
+    "ministry-protected": Case("ministry-drop", "SlowFall", ("confirm", "confirm"), jumps=1),
     "canal-dive": Case("canal-dive"),
     "puzzle-canal-high": Case("puzzle-canal-high", choices=("confirm",) * 4, calm_npcs=True),
     "puzzle-canal-ledge": Case("puzzle-canal-high", choices=("confirm", "cancel"),
                                result="cancelled", calm_npcs=True),
     "puzzle-canal-bank": Case("puzzle-canal-high", choices=("confirm",) * 3 + ("cancel",),
                               result="cancelled", calm_npcs=True),
-    "puzzle-canal-air": Case("puzzle-canal-high", choices=(), short_breath=True,
-                             result="unreachable", calm_npcs=True),
+    "puzzle-canal-air": Case("puzzle-canal-high", choices=("cancel",), short_breath=True,
+                             result="cancelled", warning="drown", calm_npcs=True),
     "puzzle-canal-west": Case("puzzle-canal-west", calm_npcs=True),
     "puzzle-canal-east": Case("puzzle-canal-east", calm_npcs=True),
     "puzzle-canal-cancel": Case("puzzle-canal-west", choices=("cancel",), result="cancelled", calm_npcs=True),
@@ -249,7 +340,7 @@ CASES = {
     "tower-no-run": Case("ebon-pearl", "SlowFall", jumps=1, walk=True),
     "tower-loaded": Case("ebon-pearl", "SlowFall", jumps=1, walk=True, burden=45),
     "tower-fly": Case("ebon-pearl", "Levitate"),
-    "tower-unprotected": Case("ebon-pearl", choices=(), result="unreachable"),
+    "tower-unprotected": Case("ebon-pearl", choices=("cancel",), result="cancelled", warning="You may die"),
     "tower-cancel": Case("ebon-pearl", "SlowFall", ("cancel",), "cancelled"),
     "tomb-grotto": Case("tomb-grotto", "restart", walk=True, burden=45),
     "tomb-cancel": Case("tomb-grotto", "restart", ("cancel",), "cancelled", walk=True, burden=45),
@@ -266,7 +357,7 @@ CASES = {
     "gol-fly": Case("gol-grotto", "Levitate"),
     "gol-walk": Case("gol-grotto", "WaterWalking"),
     "gol-cast": Case("gol-grotto", "cast", ("confirm", "confirm")),
-    "gol-expire": Case("gol-grotto", "expire", ("confirm", "confirm"), duration=15),
+    "gol-expire": Case("gol-grotto", "expire", duration=15),
     "gol-wade": Case("gol-grotto", "wade", ("confirm", "confirm")),
     "gol-cancel": Case("gol-grotto", choices=("cancel",), result="cancelled"),
     # Water Walking needs more clearance. The wider deck can also
@@ -285,36 +376,43 @@ CASES = {
     # Give the fixture time to place an obstruction during the warning.
     "island-block": Case("vivec-island", "WaterWalking", ("advance",) * 3 + ("confirm",), "stopped", obstruct=True),
     "island-cast": Case("vivec-island", "cast", ("confirm", "confirm")),
-    "island-expire": Case("vivec-island", "expire", ("confirm", "confirm"), duration=14),
+    "island-expire": Case("vivec-island", "expire", duration=14),
     "island-wade": Case("vivec-island", "shore"),
-    "change": Case("dive", "change", ("advance", "confirm"), "stopped"),
+    "change": Case("dive", "change", ("advance", "confirm", "cancel"), "cancelled"),
     "move": Case("dive", "SlowFall", ("move",), "cancelled"),
     "repeat": Case("dive", "SlowFall", ("repeat", "cancel"), "cancelled"),
     "reselect": Case("dive", "SlowFall", ("reselect",), "cancelled"),
     "dive-walk": Case("dive", choices=(), effect="WaterWalking", result="unreachable"),
     "dive-fly": Case("dive", "Levitate"),
-    "dive-air": Case("dive", choices=(), result="unreachable", short_breath=True),
-    "terrace-air": Case("terrace-dive", choices=(), result="unreachable", short_breath=True),
+    "dive-air": Case("dive", warning="drown", short_breath=True),
+    "terrace-air": Case("terrace-dive", choices=("confirm", "cancel"), result="cancelled",
+                        warning="drown", short_breath=True),
     "dive-air-spell": Case("dive", "WaterBreathing", short_breath=True),
+    "terrace-air-delay": Case("terrace-dive", "WaterBreathing", ("delay", "cancel"), result="cancelled",
+                              short_breath=True, duration=19),
     "terrace-air-spell": Case("terrace-dive", "WaterBreathing", ("confirm", "confirm"), short_breath=True),
     "wait": Case("dive", "SlowFall", (), "confirmation-required"),
     "drop": Case("drop"),
-    "dive-delay-air": Case("dive", "WaterBreathing", ("delay",), result="safe-stop", short_breath=True,
-                           duration=25, walk=True),
-    "dive-delay-fly": Case("dive", "Levitate", ("delay",), result="safe-stop", duration=16),
+    "dive-delay-air": Case("dive", "WaterBreathing", ("delay", "cancel"), result="cancelled", short_breath=True,
+                           duration=20, walk=True),
+    "dive-delay-fly": Case("dive", "Levitate", ("delay", "cancel"), result="cancelled", duration=16),
     "drop-delay-accept": Case("drop", "long", ("delay", "confirm"), duration=15),
     "drop-delay": Case("drop", "long", ("delay", "cancel"), result="cancelled", duration=15),
     "kreshweed-delay-accept": Case("ebon-kreshweed", "long", ("delay", "confirm"), jumps=1,
                                    duration=54, walk=True, burden=45),
     "kreshweed-delay": Case("ebon-kreshweed", "long", ("delay", "cancel"), result="cancelled",
                             duration=54, walk=True, burden=45),
-    "kreshweed-lethal": Case("ebon-kreshweed", "long", ("delay",), result="safe-stop",
+    "kreshweed-lethal": Case("ebon-kreshweed", "long", ("delay", "cancel"), result="cancelled", health=8,
                              duration=54, walk=True, burden=45),
     "side": Case("side"),
     "far-side": Case("far-side", tiles=8),
     "side-cancel": Case("side", choices=("cancel",), result="cancelled"),
     "side-collapse": Case("side-collapse", result="safe-stop"),
-    "side-isolated": Case("side-isolated", choices=(), result="unreachable"),
+    "side-isolated": Case("side-isolated", choices=("cancel",), result="cancelled", warning="This crossing only"),
+    "side-dispel": Case("side-isolated", "dispel", ("confirm", "confirm"), result="stopped",
+                        warning="This crossing only"),
+    "side-expire": Case("side-isolated", "expire", duration=4, result="stopped", warning="This crossing only"),
+    "side-plunge": Case("side-isolated", choices=("confirm",), result="stopped", warning="This crossing only"),
     "collapse": Case("collapse", result="safe-stop"),
     "high": Case("high"),
     "high-water": Case("high-water"),
@@ -325,22 +423,56 @@ CASES = {
     "dive-slow": Case("dive", "SlowFall"),
     "dive-breathe": Case("dive", "WaterBreathing"),
     "gap": Case("gap", jumps=1),
+    "gap-direct": Case("gap", choices=("direct", "confirm"), jumps=1, result="stopped",
+                       warning="This crossing only"),
+    "gap-lava": Case("gap-lava", jumps=1, result="death", health=4, warning="one second on the ground"),
+    "gap-lava-stop": Case("gap-lava", choices=("direct", "confirm"), jumps=1, result="stopped",
+                          warning="land on Lava"),
+    "gap-lava-cancel": Case("gap-lava", choices=("direct", "cancel"), result="cancelled",
+                            warning="land on Lava"),
+    "late-gap-lava": Case("late-gap-lava", choices=("confirm", "confirm"), jumps=1, health=4, result="death"),
+    "late-gap-lava-cancel": Case("late-gap-lava", choices=("confirm", "cancel"), health=4, result="cancelled"),
+    "late-landing": Case("late-landing", choices=("confirm", "confirm"), health=4, result="death"),
+    "late-landing-cancel": Case("late-landing", choices=("confirm", "cancel"), health=4, result="cancelled"),
+    "gap-around": Case("late-gap", choices=("advance", "confirm", "walk-around"), dry=True),
+    "gap-opens": Case("late-gap", choices=("advance", "confirm", "confirm"), jumps=1),
+    "gap-opens-cancel": Case("late-gap", choices=("advance", "confirm", "cancel"), result="cancelled"),
     "terraces": Case("terraces", choices=("confirm", "confirm")),
     "terraces-stop": Case("terraces", choices=("confirm", "cancel"), result="cancelled"),
     "terrace-dive": Case("terrace-dive", choices=("confirm", "confirm")),
     "rail-dive": Case("rail-dive", choices=("confirm", "confirm"), jumps=1),
     "rail-blocked": Case("rail-blocked", choices=(), result="unreachable"),
+    "rail-direct-blocked": Case("rail-blocked", choices=("direct",), result="unreachable"),
     "terrace-dive-stop": Case("terrace-dive", choices=("confirm", "cancel"), result="cancelled"),
     "gap-drop": Case("gap-drop", choices=("confirm", "confirm"), jumps=1),
     "gap-stop": Case("gap-drop", choices=("confirm", "cancel"), result="cancelled", jumps=1),
     "broken": Case("broken", choices=(), result="unreachable"),
     "detour": Case("detour", choices=()),
+    "late-lava": Case("late-lava", walk=True),
+    "late-lava-cancel": Case("late-lava", choices=("cancel",), result="cancelled", walk=True),
+    "detour-around": Case("late-detour", choices=("advance", "confirm", "walk-around"), dry=True),
+    "detour-opens": Case("late-detour", choices=("advance", "confirm", "confirm")),
+    "detour-opens-cancel": Case("late-detour", choices=("advance", "confirm", "cancel"), result="cancelled"),
     "actor": Case("actor", choices=(), dry=True),
     "hlerynhul": Case("hlerynhul", jumps=1),
     "hlormaren": Case("hlormaren", choices=("confirm", "confirm"), jumps=1),
-    "actor-side": Case("actor-side", choices=(), dry=True),
+    # Running can slide past the actor without triggering the recovery under test.
+    "actor-side": Case("actor-side", choices=(), dry=True, walk=True),
     "edge-lava": Case("edge-lava", choices=()),
     "floor-trap": Case("floor-trap", choices=()),
+    "acid-start": Case("acid-start", choices=("direct", "repeat", "cancel"), result="cancelled"),
+    "acid-start-go": Case("acid-start", choices=("direct", "confirm"), result="stopped"),
+    "wider-field": Case("wider-field", choices=("confirm", "confirm"), health=37),
+    "wider-field-cancel": Case("wider-field", choices=("confirm", "cancel"), result="cancelled", health=37),
+    "steady-field": Case("steady-field", health=37),
+    "moving-field": Case("moving-field", choices=("confirm", "confirm")),
+    "moving-field-cancel": Case("moving-field", choices=("confirm", "cancel"), result="cancelled"),
+    "changed-field": Case("changed-field", choices=("confirm", "confirm")),
+    "changed-field-cancel": Case("changed-field", choices=("confirm", "cancel"), result="cancelled"),
+    "adjoining": Case("adjoining", warning="You may die"),
+    "adjoining-cancel": Case("adjoining", choices=("cancel",), result="cancelled", warning="You may die"),
+    "acid": Case("acid", warning="You may die"),
+    "acid-cancel": Case("acid", choices=("cancel",), result="cancelled", warning="You may die"),
     "lava": Case("lava", choices=("confirm", "confirm")),
     "lava-contact": Case("lava-contact", choices=("confirm", "cancel"), result="cancelled"),
     "lava-drop": Case("lava-drop", choices=("confirm", "confirm")),
@@ -367,14 +499,32 @@ def responses(case):
     # test silent and let explicit Home tests control their own repetition.
     actions = []
     for choice in case.choices:
-        if choice not in ("repeat", "hud", "map-hud", "map-cancel") and (not actions or actions[-1] in ("confirm", "delay")):
+        if choice == "direct":
+            actions.append(choice)
+            continue
+        if (choice not in ("repeat", "interrupt", "hud", "map-hud", "map-cancel")
+                and (not actions or actions[-1] in ("confirm", "delay", "long-delay", "direct"))):
             actions.append("repeat")
         actions.append(choice)
     return actions
 
 
-def prepare(job, name, case, variant):
-    data = fixture(job, name, 0, monitor=True, clear_fish=True, walk=case.walk, fatigue=case.fatigue)
+def decision_seconds(actions):
+    # AutoWalkTest spends one second on each prompt response. Delayed
+    # confirmations also hold the character still with the spell clock running.
+    delay = {"delay": 10, "long-delay": 25}
+    prompts = {"confirm", "cancel", "repeat", "advance", "reselect", "move", "walk-around", *delay}
+    return sum(1 + delay.get(action, 0) for action in actions if action in prompts)
+
+
+def prepare(job, name, case, variant, replay=False):
+    if replay:
+        # Preserve the save's character, movement settings and enemies.
+        data = job / (name + "-data")
+        (data / "scripts").mkdir(parents=True)
+    else:
+        data = fixture(job, name, 0, monitor=True, clear_fish=True, walk=case.walk, fatigue=case.fatigue,
+                       speed=case.speed)
     scripts = data / "scripts" / "crossings"
     scripts.mkdir()
     manifest = data / "collision.omwscripts"
@@ -392,8 +542,8 @@ def prepare(job, name, case, variant):
             targets = "CREATURE, NPC" if case.calm_npcs else "CREATURE"
             file.write(f"{targets}: scripts/crossings/calm.lua\n")
 
-    if case.effect:
-        effect = "WaterWalking" if case.effect in ("cast", "expire", "wade", "shore") else case.effect
+    if case.effect or case.health or case.burden:
+        effect = "WaterWalking" if case.effect in ("cast", "expire", "wade", "shore", "dispel") else case.effect
         if case.effect == "change":
             effect = "WaterBreathing"
         # Aim for the middle of the water on each route. Starting sooner
@@ -405,6 +555,8 @@ def prepare(job, name, case, variant):
         next_cell = str(case.route == "gol-grotto").lower()
         add("PLAYER", "effects.lua",
             f"local effect, duration, burden = '{effect}', {duration}, {case.burden}\n"
+            f"local healthOverride = {case.health or 'nil'}\n"
+            f"local dispel = {str(case.effect == 'dispel').lower()}\n"
             f"local healthy = {str(case.result != 'safe-stop' and 'delay' in case.choices).lower()}\n"
             f"local during, change, nextCell, wade = {during}, {change}, {next_cell}, {wade}\n")
 
@@ -414,7 +566,8 @@ def prepare(job, name, case, variant):
 
     if case.swimmer:
         x, y = case.swimmer
-        add("GLOBAL", "platform.lua", f"local mode, x, y = 'swimmer', {x}, {y}\n")
+        add("GLOBAL", "platform.lua",
+            f"local mode, x, y, intercept = 'swimmer', {x}, {y}, {str(case.intercept).lower()}\n")
 
     if case.bystander:
         x, y, z = case.bystander
@@ -433,12 +586,13 @@ def prepare(job, name, case, variant):
     else:
         add("GLOBAL", "platform.lua", f"local mode = '{case.route}'\n")
         drop = case.route in ("drop", "collapse", "side", "far-side", "side-collapse", "side-isolated",
-                              "terraces", "gap-drop", "lava-drop", "drop-lava")
+                              "terraces", "tall-terraces", "slip", "attack", "gap-drop", "lava-drop", "drop-lava",
+                              "lava-landing", "late-landing")
         dock = case.route in ("terrace-dive", "rail-dive", "rail-blocked")
         plunge = case.route in ("high-water", "high-shelf")
-        start_z = {"dive": 750, "high": 1470, "terraces": 960}.get(
+        start_z = {"dive": 750, "high": 1470, "isolated": 1470, "terraces": 960, "tall-terraces": 1720}.get(
             case.route, 3520 if plunge else 960 if dock else 670 if drop else 440)
-        end_z = -196 if dock or plunge else 380 if drop or case.route == "high" else 440
+        end_z = -196 if dock or plunge else 380 if drop or case.route in ("high", "isolated") else 440
         end = [36100, -75532, -196] if case.route == "dive" else [36100, -75160, end_z]
         start_y = -77082 if case.route == "far-side" else -76214
         x = 36162 if case.route == "actor-side" else 36100
@@ -447,8 +601,15 @@ def prepare(job, name, case, variant):
                      kind="point", target=end, timeout=40)
     if case.start:
         route["start"] = list(case.start)
+    if case.target:
+        route["target"] = list(case.target)
     route["crossings"] = responses(case)
-    config, settings = options(data, variant, None)
+    if replay:
+        config, settings = "", ""
+        if manifest.exists():
+            config = f'data="{data.as_posix()}"\ncontent={manifest.name}\n'
+    else:
+        config, settings = options(data, variant, None)
     # Each profile runs exactly once. Keep the generated tiles in memory.
     settings += "[Navigator]\nwrite to navmeshdb = false\n"
     if case.query_nodes:
@@ -457,19 +618,33 @@ def prepare(job, name, case, variant):
         settings += f"max tiles number = {case.tiles}\n"
     if case.tiles or case.wait_tiles:
         settings += f"wait until min distance to player = {case.wait_tiles or 2}\n"
-    if case.short_breath or case.route == "floor-trap":
-        # Add one record to this profile only.
+    acid = case.route in ("acid", "adjoining", "changed-field", "acid-start")
+    if case.short_breath or case.route == "floor-trap" or acid:
+        # Include only the records needed by this profile.
         def field(tag, data):
             return struct.pack("<4sI", tag, len(data)) + data
 
         def record(tag, data):
             return struct.pack("<4sIII", tag, len(data), 0, 0) + data
 
-        header = field(b"HEDR", struct.pack("<fI32s256sI", 1.3, 0, b"Autowalk test", b"", 1))
+        count = 2 if acid else 1
+        header = field(b"HEDR", struct.pack("<fI32s256sI", 1.3, 0, b"Autowalk test", b"", count))
         if case.short_breath:
             value = field(b"NAME", b"fHoldBreathTime\0") + field(b"FLTV", struct.pack("<f", 3.0))
             extra = record(b"GMST", value)
             filename = "breath.omwaddon"
+        elif acid:
+            # The contact is known, but its per-second cost is a script variable.
+            rate = b"1" if case.route == "acid-start" else b"20"
+            script = (b"begin test_acid_damage\nfloat loss\nset loss to " + rate
+                      + b"\nHurtStandingActor, loss\nend test_acid_damage\n")
+            value = (field(b"SCHD", struct.pack("<32s5I", b"test_acid_damage", 0, 0, 1, 0, 5))
+                     + field(b"SCVR", b"loss\0") + field(b"SCDT", b"") + field(b"SCTX", script))
+            extra = record(b"SCPT", value)
+            value = (field(b"NAME", b"test_acid\0") + field(b"MODL", b"i\\In_lava_256.NIF\0")
+                     + field(b"FNAM", b"Acid\0") + field(b"SCRI", b"test_acid_damage\0"))
+            extra += record(b"ACTI", value)
+            filename = "acid.omwaddon"
         else:
             # Exercise the door collision group with a scripted floor
             # trap. Use the same installed mesh and script as edge-lava.
@@ -485,7 +660,7 @@ def prepare(job, name, case, variant):
     return route, config, settings
 
 
-def check_holds(rows, expected):
+def check_holds(rows, expected, attack=False):
     holds = 0
     start = previous = None
     for row in rows:
@@ -497,7 +672,10 @@ def check_holds(rows, expected):
         if any(float(row[key]) != 0 for key in ("jump", "forward", "side", "turn")):
             return "movement input while waiting for confirmation"
         if start is None:
-            if holds and math.dist(previous, position) > 0.02:
+            # A new threat can stop the game mid-stride or mid-stroke.
+            # A last queued move can land before the first paused sample.
+            # The entire decision itself must still be stationary.
+            if holds and not attack and row["swimming"] != "1" and math.dist(previous, position) > 0.02:
                 return "offered another crossing before the player came to rest"
             start = position
             holds += 1
@@ -508,13 +686,54 @@ def check_holds(rows, expected):
     return ""
 
 
+def dive_measurements(log, rows):
+    """Keep the original forecast separate from any revised choice at the waterline."""
+    def values(line):
+        return {key: ("permanent" if value == "inf" else float(value))
+                for key, value in re.findall(r"(\w+)=(inf|[0-9.]+(?:e[+-]?\d+)?)\b", line)}
+
+    estimates = [values(line) for line in log.splitlines() if "autowalk dive estimate " in line]
+    ascent = re.search(r"autowalk test manual return (.+)", log)
+    if not estimates and not ascent:
+        return {}
+    summary = dict(estimates=estimates, confirmations=log.count("autowalk crossing confirmed "))
+    if ascent:
+        summary["manual_return"] = values(ascent[1])
+        failure = re.search(r"reason=([\w-]+)", ascent[1])
+        if failure:
+            summary["manual_return"]["failure"] = failure[1]
+    confirmed = re.search(r"autowalk crossing confirmed .* walkSeconds=(\S+)", log)
+    diving = re.search(r"autowalk diving (.+)", log)
+    if confirmed and diving:
+        start = values(diving[1])
+        summary["at_dive"] = start
+        summary["approach_seconds"] = round(start["walkSeconds"] - float(confirmed[1]), 3)
+        finish = re.search(r"autowalk crossing completed .* walkSeconds=(\S+)", log[diving.end():])
+        if finish:
+            summary["dive_seconds"] = round(float(finish[1]) - start["walkSeconds"], 3)
+        if rows and rows[-1]["submerged"] == "1":
+            # The actor need not be fully submerged at the first downward input.
+            last_air = next((r for r in reversed(rows) if r["submerged"] == "0"), rows[0])
+            summary["submerged_seconds"] = round(float(rows[-1]["seconds"]) - float(last_air["seconds"]), 3)
+            summary["breath_left"] = float(rows[-1]["breath"])
+    return summary
+
+
 def check(case, directory, result, trace):
     status, _, code = result
-    if status != case.result or code != 0 or not trace:
+    if code != 0 or not trace or not (directory / "openmw.log").is_file():
         return f"expected {case.result} and a clean exit, got {result}"
     log = (directory / "openmw.log").read_text(encoding="utf-8", errors="replace")
+    with (directory / "trace.csv").open(encoding="utf-8") as file:
+        rows = list(csv.DictReader(file))
+    # Preserve the arrival measurements even when the separate trip
+    # back to air fails. Both still have to pass the requested check.
+    if "autowalk dive estimate " in log or "autowalk test manual return " in log:
+        trace["dive"] = dive_measurements(log, rows)
+    if status != case.result:
+        return f"expected {case.result} and a clean exit, got {result}"
     # Check what a normal player can send, independently of the test-only CSV.
-    if case.route == "high" and not case.effect:
+    if case.route == "high" and not case.effect and not case.health:
         damage = re.search(r"walk trace event=damage .*? loss=([\d.]+) fall=([\d.]+)", log)
         if not damage or min(map(float, damage.groups())) < 10 or "walk trace event=arrived" not in log:
             return "missing the fall and outcome in the normal game log"
@@ -528,12 +747,20 @@ def check(case, directory, result, trace):
     counts = [int(n) for n in re.findall(r"walk trace event=.*? samples=(\d+)", log)]
     if max(counts, default=0) > 64 or sum(counts) != log.count("[a11y] walk sample t="):
         return "incomplete or oversized movement history in the normal game log"
-    with (directory / "trace.csv").open(encoding="utf-8") as file:
-        rows = list(csv.DictReader(file))
     if case.swimmer:
         if "Crossing swimmer" not in log or not re.search(r"autowalk surface obstruction .*actor=1 detour=[1-9]", log):
             return "the swimmer did not block a turn and cause a checked correction"
-        if any(row["submerged"] == "1" for row in rows) or "autowalk crossing completed at" not in log:
+        if case.intercept:
+            if "Crossing interception" not in log or log.count("changeSide=1") != 1:
+                return "expected one change of side after the first sideways stroke was blocked"
+            change = log.index("changeSide=1")
+            if not log.index("Crossing interception") < change < log.find("autowalk diving elapsed="):
+                return "the checked change of side must precede the original dive"
+        if case.route in ("para-ad", "broken-broadsword"):
+            obstruction = log.find("autowalk surface obstruction")
+            if not 0 < obstruction < log.find("autowalk diving elapsed=") or not trace["submerged"]:
+                return "the swimmer detour must rejoin the surface leg before the dive"
+        elif any(row["submerged"] == "1" for row in rows) or "autowalk crossing completed at" not in log:
             return "swim correction failed to stay on the surface and reach the bank"
     if case.bystander:
         # A wandering actor can move out of the way without testing
@@ -553,7 +780,11 @@ def check(case, directory, result, trace):
             return "did not finish the approved descents after the detour"
     if case.calm_npcs and "Collision combat hit" in log:
         return "a combat hit interrupted the reduced aggression check"
-    if unconfirmed_swim(rows, log):
+    if case.route == "slip":
+        if ("Crossing slip" not in log or "autowalk unexpected water entry committed=0" not in log
+                or "autowalk surfacing" not in log or "crossing entered" in log or not trace["submerged"]):
+            return "did not discard approval and surface after accidental immersion on the approach"
+    elif unconfirmed_swim(rows, log):
         return "swam before the approved entry or outside a confirmed water crossing"
     briefs = [line.split("crossing offered ")[1] for line in log.splitlines() if "autowalk crossing offered " in line]
     prompts = [line.split("crossing details ")[1] for line in log.splitlines() if "autowalk crossing details " in line]
@@ -583,12 +814,16 @@ def check(case, directory, result, trace):
     expired = case.effect == "spell" and "advance" in case.choices
     # A changed plan can stop with a replacement proposal or leave
     # no route at all. Neither outcome may accept the stale approval.
-    stale = case.result == "stopped" or case.obstruct
-    choices = case.choices.count("confirm") if not stale and not expired else 0
-    choices += case.choices.count("delay")
-    if expired and ("autowalk crossing changed" not in log or not prompts or "Slowfall is active" in prompts[-1]
-                    or "fall could cost" not in prompts[-1]):
-        return "expected a new warning after Slowfall expired before confirmation"
+    stale = (case.result == "stopped" and case.route not in ("isolated", "side-isolated")
+             and "direct" not in case.choices)
+    stale = stale or case.obstruct or case.effect == "change"
+    choices = case.choices.count("confirm") if not stale else 0
+    choices += case.choices.count("delay") + case.choices.count("long-delay")
+    # The first key reveals a newly available route without starting movement.
+    choices -= int(case.route in ("late-detour", "late-gap"))
+    if expired and (not re.search(r"autowalk decision result=offer .*?slowfall=0 .*? recheck=1", log)
+                    or "autowalk crossing changed" in log):
+        return "expected the disclosed expiry with no change to the launch or damage"
     if any(c.startswith("map-") for c in case.choices):
         if "autowalk map pause=1" not in log or "autowalk map pause=0" not in log:
             return "did not enter and release the map pause"
@@ -602,7 +837,8 @@ def check(case, directory, result, trace):
             return "started walking after cancelling the long approach"
     if case.route == "bapatipi" and case.result == "pass" and "autowalk long detour" not in log:
         return "missing the length of the detour"
-    decisions = sum(c not in ("repeat", "advance", "hud", "map-cancel", "map-hud") for c in case.choices)
+    decisions = sum(c not in ("repeat", "advance", "interrupt", "direct", "hud", "map-cancel", "map-hud")
+                    for c in case.choices)
     if len(briefs) != decisions + (case.result == "confirmation-required"):
         return f"unexpected number of offers ({len(briefs)})"
     if len(prompts) != responses(case).count("repeat"):
@@ -618,12 +854,37 @@ def check(case, directory, result, trace):
     for prompt in briefs + prompts:
         if not all(key in prompt for key in ("Shift and Enter", "Home", "Escape")):
             return "missing confirmation, details or cancellation instructions"
-        if "#{Interface:" in prompt or "metre" not in prompt or "look for" in prompt:
+        at_water_stop = (case.route == "side-isolated" and "risk has changed" in prompt
+                         and "stops in the water" in prompt)
+        if "#{Interface:" in prompt or ("metre" not in prompt and not at_water_stop) or "look for" in prompt:
             return "unresolved speech, missing distance or speculative advice"
     if case.burden and f"Crossing burden\t{case.burden}" not in log:
         return "missing test load"
-    if case.route in ("ebon-kreshweed", "ebon-pearl") and not case.effect and "CrossingLethalDrop" not in log:
-        return "missing lethal fall explanation"
+    if case.warning and (not briefs or case.warning not in briefs[0]):
+        return f"missing consequence in first warning: {case.warning}"
+    if case.result == "death":
+        risk = {"para-ad": "fatal-dive", "lava-contact": "fatal-terrain",
+                "choice-lava": "fatal-terrain", "lava-landing": "fatal-contact",
+                "gap-lava": "fatal-contact", "late-landing": "fatal-contact",
+                "late-gap-lava": "fatal-contact"}.get(case.route, "fatal-fall")
+        if case.effect == "collapse":
+            risk = "exhaustion"
+        approvals = re.findall(r"autowalk crossing confirmed .*? risk=(\S+)", log)
+        if not approvals or approvals[-1] != risk:
+            return f"missing confirmation of {risk}"
+        if "interrupt" in case.choices:
+            if "autowalk crossing ended reason=cancelled confirmed=1 committed=1" not in log:
+                return "manual movement did not release the active crossing"
+        elif "autowalk crossing ended reason=death confirmed=1 committed=1" not in log:
+            return "the crossing ended before death"
+        elif case.health:
+            # At less than one health the engine records zero. Count the
+            # actual change, including the last fraction, not overkill.
+            losses = re.findall(r"autowalk crossing (?:completed|ended reason=death) .*?acceptedLoss=(\S+)", log)
+            if abs(sum(map(float, losses)) - case.health) > 0.05:
+                return "the accepted damage log disagrees with health lost through death"
+    if case.health and abs(trace["starting_health"] - case.health) > 0.1:
+        return "starting health override failed"
     if case.walk:
         if "Collision alwaysRun\tfalse\trun\tfalse" not in log:
             return "expected Always Run to be off"
@@ -670,6 +931,9 @@ def check(case, directory, result, trace):
         key = "AutoWalkBlockedLanding" + ("SearchLimit" if "limited=1" in refused[-1] else "")
         if f"reason={key} " not in refused[-1]:
             return "expected the blocked drop and any limit on the search for another entry"
+    if case.route == "rail-blocked" and "direct" in case.choices:
+        if "AutoWalkNoCrossing" not in log or "autowalk crossing entered" in log or trace["max_displacement"] > 1:
+            return "a direct request through a wall needs a physical refusal without moving"
     if case.route == "gap" and "Jump a gap" not in prompts[0]:
         return "missing gap warning"
     if case.route in ("terraces", "gap-drop"):
@@ -681,10 +945,11 @@ def check(case, directory, result, trace):
         if "graph=1" not in log or trace["ended_swimming"] or not trace["ended_on_ground"]:
             return "expected a connected search and a stop on the platform"
     if case.short_breath:
-        if abs(float(rows[0]["breath"]) - 3.0) > 0.01:
+        # A submerged actor spends the three seconds of air during setup.
+        empty = trace["started_submerged"] and not case.effect
+        if abs(float(rows[0]["breath"]) - (0.0 if empty else 3.0)) > 0.01:
             return "short breath fixture did not take effect"
-        if case.result == "unreachable" and "AutoWalkBreath" not in log:
-            return "must check breath before committing to a drop or dive"
+
     if case.pier:
         if f"Crossing pier\t{case.pier}" not in log:
             return "the pier was not placed"
@@ -751,7 +1016,7 @@ def check(case, directory, result, trace):
         if drops != [3, 2, 1, 0][:choices]:
             return "missing a fresh takeoff check on a terrace"
         if case.result == "cancelled":
-            expected = 1273 if choices == 1 else 479
+            expected = {0: trace["start_position"][2], 1: 1273, 3: 479}[choices]
             if (not trace["ended_on_ground"] or trace["min_swim_fatigue"] is not None
                     or abs(trace["end_position"][2] - expected) > 40):
                 return "left the approved terrace after cancellation"
@@ -779,11 +1044,9 @@ def check(case, directory, result, trace):
             return "did not start under water and come up for air before the proposal"
         if case.route == "overgrown-chest" and ("diveTurns=1" not in log or not trace["started_swimming"]):
             return "missing the turn under the low roof"
-    if case.route == "para-ad":
-        if case.result == "unreachable" and "reason=AutoWalkBreath" not in log:
-            return "did not distinguish a breath limit from missing water entry"
-        if case.result == "pass" and (not trace["submerged"] or not trace["ended_swimming"]):
-            return "did not descend with Water Breathing"
+    if case.route == "para-ad" and case.result == "pass":
+        if not trace["submerged"] or not trace["ended_swimming"]:
+            return "did not descend to the submerged target"
     if case.route == "gorne-railing":
         if "autowalk dry descent checked=" not in log or any(float(row["forward"]) for row in rows):
             return "expected to stay on the balcony after checking the exposed edge"
@@ -830,13 +1093,30 @@ def check(case, directory, result, trace):
                         or "below the surface" not in prompts[0] or "turns" not in prompts[0]):
             return "missing the separate underwater distance and depth"
     if case.route in ("vivec-dive", "pearl-dive", "pier-dive"):
-        if not trace["started_swimming"] or trace["started_submerged"]:
+        if case.route == "pearl-dive" and case.start:
+            if not trace["started_submerged"] or any(row["submerged"] != "1" for row in rows):
+                return "expected a submerged start and finish"
+            if case.short_breath and not case.effect:
+                estimate = trace["dive"]["estimates"][0]
+                if (estimate["toDive"] != 0 or estimate["surface"] <= estimate["underwater"]
+                        or "already underwater" not in prompts[0] or "swim straight up" not in prompts[0]):
+                    return "missing the return to air from a submerged start"
+                if "out of air and drowning" not in briefs[0]:
+                    return "expected a warning that drowning has already started"
+                arrival = re.search(r"reason=arrived .*acceptedLoss=(\S+)", log)
+                if case.result == "pass" and (not arrival or float(arrival[1]) <= 0):
+                    return "the underwater approach did not apply drowning damage"
+        elif not trace["started_swimming"] or trace["started_submerged"]:
             return "expected a start at the water's surface"
         if case.result == "pass" and (not trace["submerged"] or not trace["ended_swimming"]):
             return "did not reach the underwater target"
         if case.result == "unreachable" and trace["submerged"]:
-            return "dived without enough air to get back"
-    if case.route in ("terrace-dive", "rail-dive") and case.result != "unreachable":
+            return "dived despite a blocked route"
+    if case.route == "terrace-dive" and "delay" in case.choices:
+        if ("drown" in briefs[0] or "dive later" not in briefs[-1] or "to solid ground" not in briefs[-1]
+                or abs(trace["end_position"][2] - trace["start_position"][2]) > 5 or not trace["ended_on_ground"]):
+            return "did not reassess air for the later dive before stepping off the first terrace"
+    elif case.route in ("terrace-dive", "rail-dive") and case.result != "unreachable":
         if case.route == "rail-dive" and "Jump over a lip" not in prompts[0]:
             return "the plan omitted the jump over the sill"
         if ("to solid ground" not in briefs[0] or "deep water" not in briefs[1] or "underwater" not in prompts[1]
@@ -845,6 +1125,15 @@ def check(case, directory, result, trace):
         if case.result == "cancelled" and (abs(trace["end_position"][2] - 670) > 5
                                             or not trace["ended_on_ground"] or trace["min_swim_fatigue"] is not None):
             return "cancelling the plunge must leave the character dry on the dock"
+    if case.route == "ministry-drop":
+        if ("to solid ground" not in briefs[0] or "later drop" not in briefs[0]
+                or not re.search(r"blockedDrops=[1-9]", log)):
+            return "the platform should block a direct plunge and require a separate landing"
+        if case.result == "death" and (trace["ended_swimming"] or trace["end_position"][2] <= 0):
+            return "expected impact on the intermediate platform, before any swim"
+        if case.result == "pass" and ("deep water" not in briefs[1] or not trace["submerged"]
+                                      or trace["min_health"] < trace["starting_health"]):
+            return "expected a protected landing and a separate decision to swim to the grate"
     if case.route in ("lava-drop", "drop-lava"):
         first, second = (0, 1) if case.route == "lava-drop" else (1, 0)
         if "Lava" not in prompts[first] or "damage" not in prompts[first] or "Drop about" not in prompts[second]:
@@ -853,7 +1142,7 @@ def check(case, directory, result, trace):
             return "did not stop on solid ground"
         if case.result == "cancelled" and trace["min_health"] < trace["starting_health"]:
             return "touched the lava after cancelling"
-    if case.route in ("lava", "lava-contact"):
+    if case.route in ("lava", "lava-contact") and not case.health:
         if not briefs or len(prompts) != len(briefs):
             return "missing terrain decisions"
         for brief, prompt in zip(briefs, prompts):
@@ -873,13 +1162,16 @@ def check(case, directory, result, trace):
                 return "missing actual lava damage within the confirmed estimate"
             if int(re.search(cost, briefs[1])[2]) != int(trace["min_health"]):
                 return "second warning did not reflect the damage already taken"
-        elif "Estimated damage about 28 health. Current health 51." not in briefs[0]:
+        # A single missing crate row exposes about 60 units of lava. The
+        # footprint extends about 41 units either way. The 8-unit samples
+        # cover 144 units, which costs 26.04 health with the entry margin.
+        elif "Estimated damage about 27 health. Current health 51." not in briefs[0]:
             return "incorrect first lava estimate or current health"
     if case.route == "lava" and (not trace["ended_on_ground"] or trace["ended_swimming"]):
         return "did not stop on solid ground"
     if prompts and case.effect in ("SlowFall", "WaterBreathing", "Levitate"):
         label = {"SlowFall": "Slowfall", "WaterBreathing": "Water Breathing", "Levitate": "Levitation"}[case.effect]
-        relevant = prompts[-1] if case.effect == "WaterBreathing" else prompts[0]
+        relevant = prompts[-1] if case.effect == "WaterBreathing" and not case.duration else prompts[0]
         if f"{label} is active" not in relevant:
             return f"missing {label} warning"
     if case.route == "dive" and case.effect == "WaterWalking" and "CrossingCannotDive" not in log:
@@ -888,7 +1180,8 @@ def check(case, directory, result, trace):
     # crate. All ordinary decisions must hold from the first announcement.
     if "advance" not in case.choices and (changed := prompt_change(rows)):
         return f"{changed} changed while paused"
-    error = check_holds(rows, len(briefs) - int(expired))
+    continuous = case.effect == "change" or case.route in ("late-detour", "late-gap")
+    error = check_holds(rows, len(briefs) - int(continuous), attack="autowalk approach hit" in log)
     if error:
         return error
     if log.count("autowalk test closed HUD during swim") != case.choices.count("hud"):
@@ -897,6 +1190,144 @@ def check(case, directory, result, trace):
         return "unexpected confirmation"
     if len(trace["jumps"]) != case.jumps or "autowalk step-charge" in log:
         return "unexpected jump or step recovery"
+    if case.route == "slip":
+        if rows[-1]["submerged"] != "0":
+            return "still submerged after the unexpected entry"
+        return ""
+    if case.route == "acid-start":
+        paused = [row for row in rows if row["prompt"] == "1"]
+        if (not paused or "Acid" not in briefs[0] or "rate is unknown" not in prompts[0]
+                or "already on damaging ground" not in briefs[0] or "confirm or cancel" not in briefs[0]):
+            return "missing the warning on an active damaging surface"
+        if case.result == "stopped":
+            loss = float(paused[-1]["health"]) - trace["min_health"]
+            accepted = re.search(r"autowalk crossing completed .* acceptedLoss=(\S+)", log)
+            if ("reason=one-way-complete" not in log or "hazard-arrest" in log or not accepted
+                    or loss <= 0 or abs(loss - float(accepted[1])) > 0.01):
+                return "damage must resume after confirming from the hazardous surface"
+        elif "crossing entered" in log or trace["max_displacement"] > 1:
+            return "cancelling on a hazard must release the character in place"
+        return ""
+    if case.route in ("wider-field", "steady-field"):
+        estimates = [int(n) for n in re.findall(r"Estimated damage about (\d+) health", " ".join(briefs))]
+        if (len(estimates) != len(briefs) or estimates[0] >= case.health or "likely to kill" in briefs[0]
+                or "hazard-arrest" in log or "CrossingTerrainChanged" in log):
+            return "expected a nonlethal estimate for the original tile with a clear exit"
+        if case.route == "wider-field":
+            if (not log.find("autowalk crossing confirmed") < log.find("Crossing field widened")
+                    < log.find("autowalk crossing changed reason=CrossingRiskRevised")
+                    or estimates[1] < case.health or "risk has changed" not in briefs[1]
+                    or "likely to kill" not in briefs[1] or "already on damaging ground" in briefs[1]):
+                return "missing a newly lethal warning before stepping onto the wider part of the tile"
+            if case.result == "cancelled":
+                if "autowalk crossing entered" in log or trace["min_health"] < case.health:
+                    return "stepped onto the wider field after cancelling"
+                return ""
+            spans = [float(s) for s in re.findall(r"autowalk crossing confirmed .*? field=(\S+)", log)]
+            if len(spans) != 2 or spans[1] <= spans[0] or "risk=fatal-terrain" not in log:
+                return "the new confirmation did not record the longer exposure"
+        if (not log.rfind("autowalk crossing confirmed") < log.find("autowalk crossing entered")
+                or log.count("autowalk crossing completed") != 1 or trace["min_health"] >= case.health):
+            return "expected a single crossing with damage after approval"
+        return ""
+    if case.route == "moving-field":
+        if ("Crossing field moved" not in log or "risk has changed" not in briefs[1]
+                or "CrossingTerrainChanged" not in log or "already on damaging ground" in briefs[1]
+                or not all("Lava" in brief for brief in briefs) or "hazard-arrest" in log):
+            return "missing a fresh decision when the same tile covers the expected dry exit"
+        if case.result == "cancelled":
+            if "autowalk crossing entered" in log or trace["min_health"] < trace["starting_health"]:
+                return "walked onto the displaced tile despite cancellation"
+        elif not (log.rfind("autowalk crossing confirmed") < log.find("autowalk crossing entered")
+                  and log.count("autowalk crossing completed") == 1 and trace["min_health"] < trace["starting_health"]):
+            return "expected one traversal of the moved field after the new confirmation"
+        return ""
+    if case.route == "changed-field":
+        if ("Crossing field replaced" not in log or len(briefs) != 2 or "Lava" not in briefs[0]
+                or "Acid" in briefs[0] or "Acid" not in briefs[1] or "rate is unknown" not in prompts[1]
+                or "risk has changed" not in briefs[1] or "You may die" not in briefs[1] or "hazard-arrest" in log):
+            return "the replacement field needs its own warning and a fresh choice"
+        if case.result == "cancelled":
+            if "autowalk crossing entered" in log or trace["min_health"] < trace["starting_health"]:
+                return "stepped onto the new field despite cancellation"
+        elif not (log.rfind("autowalk crossing confirmed") < log.find("autowalk crossing entered")
+                  and "unknownRate=1" in log and trace["min_health"] < trace["starting_health"]):
+            return "expected real damage from the newly approved field"
+        return ""
+    if case.route in ("late-landing", "late-gap-lava"):
+        if ("Crossing landing changed" not in log or "Lava" in briefs[0] or "Lava" not in briefs[1]
+                or "risk has changed" not in briefs[1] or "likely to kill" not in briefs[1]
+                or "20 health each second" not in prompts[1] or "hazard-arrest" in log):
+            return "missing a fresh decision for newly damaging ground on the landing"
+        if case.result == "cancelled":
+            if "autowalk crossing entered" in log or trace["min_health"] < case.health or trace["jumps"]:
+                return "moved onto the changed landing after cancellation"
+        elif not log.rfind("autowalk crossing offered") < log.rfind("autowalk crossing confirmed") < log.find(
+                "autowalk crossing entered"):
+            return "entered the new hazard before confirming its cost"
+        return ""
+    if case.route == "late-lava":
+        if ("Crossing field appeared" not in log or "Lava" not in briefs[0] or "damage" not in prompts[0]
+                or trace["max_displacement"] < 100 or "hazard-arrest" in log):
+            return "did not stop to offer the damaging surface that appeared during the walk"
+        if log.count("autowalk crossing entered") != choices or log.count("autowalk crossing completed") != choices:
+            return "the new field did not respect the decision"
+        if (trace["min_health"] < trace["starting_health"]) != bool(choices):
+            return "expected damage only after approving the new field"
+        return ""
+    if case.route in ("late-detour", "late-gap"):
+        crossing = "Lava" if case.route == "late-detour" else "Jump a gap"
+        if ("Crossing detour opened" not in log or "walking route" in briefs[0] or "walking route" not in briefs[1]
+                or any(crossing not in warning for warning in briefs + prompts)):
+            return "a new walking route must leave the original crossing available"
+        if case.result == "cancelled" and trace["max_displacement"] > 1:
+            return "moved before confirmation of the original crossing"
+        if "walk-around" in case.choices:
+            if ("autowalk test requested walking alternative" not in log
+                    or trace["min_health"] < trace["starting_health"] or not trace["ended_on_ground"]
+                    or trace["jumps"] or not any(abs(float(r["x"]) - float(rows[0]["x"])) > 100 for r in rows)):
+                return "did not walk around the crossing after cancelling and pressing Shift and Enter"
+        if log.count("autowalk crossing entered") != choices or log.count("autowalk crossing completed") != choices:
+            return "did not respect the choice between crossing and walking"
+        return ""
+    if case.route == "attack":
+        if ("Crossing attack" not in log or "autowalk approach hit" not in log or "In combat" not in briefs[1]
+                or "risk has changed" not in briefs[1] or "hazard-arrest" in log):
+            return "missing the revised warning after an attack on approach"
+        if log.count("crossing entered") != int(case.result == "pass"):
+            return "the original approval survived a new attack"
+        return ""
+    if case.route == "tall-terraces":
+        if case.effect == "long" and case.result == "cancelled":
+            if (trace["min_health"] < case.health or "fall could cost" in briefs[0]
+                    or "Slowfall is active" not in prompts[0]
+                    or "risk has changed" not in briefs[1] or "later fall" not in briefs[1]
+                    or "likely to kill" not in briefs[1] or "second fall could cost" not in prompts[1]
+                    or "First go" in prompts[1]):
+                return "missing a new warning at the first edge when only the later fall loses protection"
+            drops = case.choices.count("confirm")
+            if (log.count("autowalk crossing entered") != drops
+                    or abs(trace["end_position"][2] - (1050 if drops else 1720)) > 5):
+                return "the revised choice did not stop on the expected terrace"
+            return ""
+        if ("first of two" not in briefs[0].lower() or log.count("crossing entered") != choices
+                or "fall-arrest" in log or "hazard-arrest" in log):
+            return "missing separate decisions and takeoffs on a two-drop route"
+        if case.effect in ("SlowFall", "long"):
+            if (not all("Slowfall is active" in p for p in prompts) or "fall could cost" in " ".join(prompts)
+                    or "likely to kill" in " ".join(briefs) or trace["min_health"] < case.health):
+                return "the lasting effect did not protect both descents"
+            return ""
+        if ("second fall could cost" not in prompts[0] or "risk=fatal-series" not in log
+                or "fall is likely to kill" not in briefs[1] or trace["min_health"] >= case.health):
+            return "expected a combined estimate, damage, and a fresh choice on the middle terrace"
+        if case.effect == "Jump" and "Jump may expire" not in briefs[0]:
+            return "the first decision omitted the expiry before landing"
+        if case.result == "cancelled" and abs(trace["end_position"][2] - 1050) > 5:
+            return "did not stay on the middle terrace after cancelling the second fall"
+        if case.result == "death" and (trace["min_health"] > 0 or log.count("crossing completed") != 1):
+            return "expected to die on the second landing"
+        return ""
     if case.jumps and any("Jump over a lip" in message for message in prompts):
         # The last queued approach input can move the actor even after
         # forward is released. Require an actual stop before the jump.
@@ -916,7 +1347,152 @@ def check(case, directory, result, trace):
                 return "started pushing forward too early on the standing jump"
     if choices == 0 and case.result != "pass" and trace["max_displacement"] > 1:
         return "moved without consent"
-    if "delay" in case.choices:
+    if case.route in ("para-ad", "broken-broadsword"):
+        dive = trace.get("dive")
+        if not dive or not prompts or "ordinary breath" not in prompts[0] or "surface yourself" not in briefs[0]:
+            return "missing the dive forecast or manual return instructions"
+        estimate = dive["estimates"][0]
+        if (min(estimate["toDive"], estimate["underwater"], estimate["surface"], estimate["breath"]) <= 0
+                or bool(estimate["shortOfAir"]) != ("drown" in briefs[0])):
+            return "the dive estimate and first warning disagree"
+        if case.expect_drowning:
+            lost = trace["starting_health"] - trace["min_health"]
+            accepted = re.search(r"autowalk crossing completed .* acceptedLoss=(\S+)", log)
+            drowned = sum(map(float, re.findall(r"walk trace event=.*? drowning=(\S+)", log)))
+            if (not accepted or not 0 < lost < trace["starting_health"] or abs(float(accepted[1]) - lost) > 0.02
+                    or abs(drowned - lost) > 0.02 or "risk=fatal-dive" not in log or dive["breath_left"] > 0
+                    or rows[-1]["active"] != "0" or rows[-1]["arrived"] != "1"):
+                return "expected arrival and release after accepted drowning damage"
+            if any(float(row["health"]) + 0.02 < trace["starting_health"]
+                   and (row["submerged"] != "1" or float(row["breath"]) > 0) for row in rows):
+                return "lost health before running out of air underwater"
+        if case.health and case.result == "pass":
+            lethal_return = estimate["damage"] <= case.health - 1 < estimate["roundTripDamage"]
+            if lethal_return != ("risk=fatal-return" in log):
+                return "the accepted return risk disagrees with the separate drowning estimates"
+        if case.duration and f"Crossing effect applied\tWaterBreathing\t{case.duration}\t" not in log:
+            return "missing timed Water Breathing"
+        # A saved character may also have longer or permanent protection.
+        # Check the measured effect, including on the no-added-spell replay.
+        breathing = estimate["breathing"]
+        if breathing == "permanent":
+            if estimate["coverage"] != breathing or estimate["shortOfAir"]:
+                return "missed permanent Water Breathing"
+        else:
+            if case.duration and not breathing:
+                return "missing active Water Breathing at the first warning"
+            cover = max(0, breathing - estimate["toDive"])
+            if abs(estimate["coverage"] - cover) > 0.01:
+                return "the dive budget counted spell time spent on the approach"
+            if case.duration == 12 and breathing <= case.duration and (cover or not estimate["shortOfAir"]):
+                return "the short spell incorrectly protected the return"
+            if case.duration in (25, 70) and breathing <= case.duration:
+                if not 0 < cover < estimate["underwater"] + estimate["surface"] or estimate["shortOfAir"]:
+                    return "partial spell coverage and ordinary breath together should cover the return"
+            if case.duration == 180 and (cover < estimate["underwater"] + estimate["surface"]
+                                         or estimate["shortOfAir"]):
+                return "missed sufficient Water Breathing coverage"
+        if case.result == "pass" and (dive.get("approach_seconds", 0) <= 0 or dive.get("dive_seconds", 0) <= 0
+                                      or dive.get("submerged_seconds", 0) <= 0 or "autowalk surfacing" in log):
+            return "the confirmed swim and dive must end at the submerged target"
+    if case.warning or case.route == "broken-broadsword":
+        if "hazard-arrest" in log or "fall-arrest" in log:
+            return "accepted damage interrupted the crossing"
+        if case.effect == "Jump" and ("Jump may expire" not in briefs[0] or "Jump is active" not in prompts[0]):
+            return "did not disclose the short-lived Jump effect"
+        if case.route in ("acid", "adjoining"):
+            if case.route == "adjoining" and any("Lava and Acid" not in msg for msg in briefs + prompts):
+                return "missing a damage source on an uninterrupted field"
+            if any("Acid" not in msg or "rate is unknown" not in msg or "0 health" in msg for msg in briefs + prompts):
+                return "presented unknown scripted damage as a number"
+            if choices and ("unknownRate=1" not in log or trace["min_health"] >= trace["starting_health"]):
+                return "did not cross the variable-rate field and take normal damage"
+            if not choices and trace["min_health"] < trace["starting_health"]:
+                return "took scripted damage without confirmation"
+        if case.route in ("lava-landing", "lava-end", "gap-lava"):
+            contact = "land on Lava" if case.route == "gap-lava" else "stops on Lava"
+            if contact not in briefs[0] or "20 health each second" not in prompts[0]:
+                return "missing the cost of remaining on the hazardous ground"
+            if case.route == "gap-lava" and "Jump a gap" not in prompts[0]:
+                return "missing the jump onto the damaging surface"
+            if case.route == "lava-landing" and "Drop about" not in prompts[0]:
+                return "missing the drop onto the damaging surface"
+            if choices and ("stopDamagePerSecond=20" not in log or trace["min_health"] >= trace["starting_health"]):
+                return "missing the approved terrain damage"
+            if case.result == "stopped" and ("reason=one-way-complete" not in log or not trace["ended_on_ground"]):
+                return "did not stop on the approved tile"
+        if case.route == "side-isolated":
+            if any("stops in the water" not in msg or "far bank" in msg or "could drown" not in msg
+                   for msg in briefs + prompts):
+                return "promised a way ashore on a one-way plunge"
+            if case.effect == "expire" and ("Water Walking may end" not in briefs[0]
+                                            or "continuing checked swim after expected expiry" not in log):
+                return "did not resume the water landing after the disclosed expiry"
+            if case.effect == "dispel" and ("Crossing dispelled" not in log or "risk has changed" not in briefs[1]
+                                            or "resume=1 oneWay=1" not in log):
+                return "confirmation lost the revised one-way swim"
+            if case.effect and (log.count("autowalk crossing completed") != 1 or rows[-1]["active"] != "0"
+                                or rows[-1]["arrived"] != "0" or float(rows[-1]["forward"]) or float(rows[-1]["side"])
+                                or abs(trace["end_position"][1] + 75931) > 30):
+                return "did not release movement at the water landing"
+            if case.result == "stopped" and ("reason=one-way-complete" not in log or not trace["ended_swimming"]
+                                             or "autowalk surfacing" in log):
+                return "did not stop after the approved water landing"
+        if case.route == "isolated":
+            if "oneWay=1" not in log or "This crossing only" not in briefs[0]:
+                return "missing the one-way crossing choice"
+            if case.result == "stopped" and ("crossing completed" not in log
+                                             or abs(trace["end_position"][2] - 380) > 5):
+                return "did not finish on the isolated platform"
+        if case.route in ("detour", "choice-lava"):
+            if "walking route" not in briefs[0]:
+                return "did not explain how to choose the walk around the hazard"
+            if "walk-around" in case.choices:
+                if ("autowalk test requested walking alternative" not in log
+                        or trace["min_health"] < trace["starting_health"] or "autowalk crossing entered" in log):
+                    return "walking around the lethal field did not keep the player clear"
+                return ""
+            if case.result == "stopped" and ("crossing completed" not in log or "oneWay=1" not in log
+                                             or trace["end_position"][1] <= -75800):
+                return "did not reach the other side of the requested tile"
+        if case.effect == "Levitate" and case.duration:
+            if "flight ended committed=" not in log or case.result == "pass" and "crossing completed" not in log:
+                return "the disclosed loss of flight did not lead to an ordinary landing"
+            if case.route == "high" and trace["min_health"] >= trace["starting_health"]:
+                return "missing impact damage after loss of Levitation"
+            if case.route == "dive" and not trace["submerged"]:
+                return "did not dive after Levitation expired"
+        if case.effect == "collapse":
+            if ("Crossing fatigue collapse" not in log or "collapse and die" not in briefs[0]
+                    or trace["min_breath"] > 0 or trace["min_fatigue"] >= 0 or not trace["ended_swimming"]
+                    or "autowalk diving" in log or "autowalk surfacing" in log):
+                return "missing drowning due to exhaustion during the agreed surface swim"
+        if case.fatigue == 1 and case.result == "pass" and trace["min_swim_fatigue"] is None:
+            return "exhaustion prevented the approved crossing"
+        if "interrupt" in case.choices:
+            if rows[-1]["active"] != "0" or "autowalk interrupted by movement" not in log:
+                return "manual movement did not release auto-walk"
+            if case.route == "high":
+                free = [row for row in rows if row["active"] == "0" and row["ground"] == "0"]
+                if not free or float(free[0]["z"]) - trace["end_position"][2] < 500 or any(
+                        float(r["forward"]) or float(r["side"]) for r in free):
+                    return "the fall did not continue freely after interruption"
+            elif not trace["submerged"]:
+                return "manual movement did not end the dive"
+        if case.result == "death":
+            if trace["min_health"] > 0 or "autowalk crossing entered" not in log:
+                return "missing commitment or lethal damage"
+            if case.route in ("high", "ebon-pearl") and trace["start_position"][2] - trace["end_position"][2] < 500:
+                return "death did not follow the expected drop"
+            if case.route == "para-ad" and (trace["min_breath"] > 0 or "autowalk diving" not in log):
+                return "expected actual drowning"
+        if case.warning.startswith("drown"):
+            if "autowalk dive estimate" not in log or "ordinary breath" not in prompts[0]:
+                return "missing dive budget"
+            if case.result == "pass" and not trace["submerged"]:
+                return "did not dive"
+        return ""
+    if "delay" in case.choices or "long-delay" in case.choices:
         loss = trace["starting_health"] - trace["min_health"]
         if case.result == "pass" and case.route == "ebon-kreshweed":
             # A conservative forecast can outlast the actual fall. The spell
@@ -924,32 +1500,36 @@ def check(case, directory, result, trace):
             estimate = re.search(r"fall could cost about (\d+) health", prompts[-1])
             if not estimate or not loss <= int(estimate[1]) < trace["starting_health"]:
                 return "landing outside the revised risk"
+        elif case.result == "death":
+            if trace["min_health"] > 0 or "fall-arrest" in log or "hazard-arrest" in log:
+                return "confirmed lethal drop did not proceed to impact"
         elif loss > 0:
             return "unexpected damage after the hold"
-        if case.result == "pass":
-            changed = log.find("autowalk crossing changed reason=CrossingProtectionShort")
+        if case.result in ("pass", "death"):
+            changed = log.find("autowalk crossing changed reason=CrossingRiskRevised")
             confirmed = log.rfind("autowalk crossing confirmed")
             if not 0 < changed < confirmed < log.find("autowalk crossing entered"):
                 return "did not wait for renewed approval"
         elif "autowalk crossing entered" in log:
             return "entered the crossing or took damage under stale approval"
-        if case.route == "dive":
-            reason = "AutoWalkFlight" if case.effect == "Levitate" else "AutoWalkBreath"
-            if f"reason={reason} check=protection" not in log or "may run out" in prompts[0]:
-                return "did not reject lost protection before entering the water"
+        if case.route in ("dive", "terrace-dive"):
+            consequence = "Levitation may end" if case.effect == "Levitate" else "drown"
+            if "risk has changed" not in briefs[-1] or consequence not in briefs[-1]:
+                return "missing the new risk before entry"
             return ""
         if "Slowfall is active" not in prompts[0] or "may run out" in prompts[0] or "fall could cost" in briefs[0]:
             return "initial approval did not rely on Slowfall"
-        if case.result == "safe-stop":
-            return "" if "reason=CrossingLethalDrop check=protection" in log else "missing lethal refusal"
-        if ("revised=1" not in log or "Spell protection may run out" not in briefs[-1]
-                or "Slowfall may expire" not in briefs[-1]
+        if case.health and "fall is likely to kill" not in briefs[-1]:
+            return "missing lethal warning on the revised descent"
+        if ("revised=1" not in log or "risk has changed" not in briefs[-1]
+                or "delay" in case.choices and "Slowfall may expire" not in briefs[-1]
+                or "long-delay" in case.choices and "Slowfall is active" in prompts[-1]
                 or case.route != "drop" and any("fall could cost" not in msg for msg in (briefs[-1], prompts[-1]))):
             return "missing a revised warning at takeoff"
         return ""
     # Reassessing a spell resumes the same crossing. Two separate lava
     # tiles instead require two distinct entries and two complete handoffs.
-    crossings = choices - int(case.effect in ("cast", "expire", "wade"))
+    crossings = choices - int(case.effect in ("cast", "wade"))
     if (prompts and not case.start and case.route in ("ebon-kreshweed", "side", "far-side", "side-collapse")
             and "different edge" not in prompts[0]):
         return "missing warning about the indirect approach"
@@ -1074,11 +1654,17 @@ def check(case, directory, result, trace):
             return "expected a landing within the announced damage estimate"
     elif case.route == "guard-tower":
         estimate = re.search(r"fall could cost about (\d+) health", prompts[0])
-        if not estimate or "underwater" in prompts[0] or "underwater" not in prompts[1] or not trace["submerged"]:
-            return "expected a fall warning followed by a separate swim and dive"
+        if (not estimate or "decide separately whether to dive" not in prompts[0]
+                or "dive near it" in prompts[0] or "dive near it" not in prompts[1]
+                or "underwater" not in briefs[1] or not trace["submerged"]):
+            return "expected a fall warning with advance notice of a separately confirmed dive"
         if not 0 < trace["starting_health"] - trace["min_health"] <= int(estimate[1]):
             return "expected a landing within the announced damage estimate"
-    elif case.route == "high" and not case.effect:
+        if case.effect == "WaterBreathing":
+            estimates = trace["dive"]["estimates"]
+            if len(estimates) != 2 or any(e["coverage"] < e["underwater"] + e["surface"] for e in estimates):
+                return "the forecast missed sufficient spell time for the later dive"
+    elif case.route == "high" and not case.effect and not case.health:
         if trace["starting_health"] - trace["min_health"] < 10 or "fall could cost" not in prompts[0]:
             return "missing warning or expected landing damage"
     elif case.route not in ("lava", "lava-contact", "lava-drop", "drop-lava") and trace["min_health"] < trace["starting_health"]:
@@ -1086,16 +1672,16 @@ def check(case, directory, result, trace):
     if trace["min_breath"] <= 0 or "hazard-arrest" in log or "fall-arrest" in log:
         return "out of air or caught by a safety arrest"
     if case.effect == "expire":
-        if "seconds left" not in prompts[0]:
+        if "seconds left" not in prompts[0] or "Water Walking may end" not in briefs[0]:
             return "missing spell expiry warning"
-        if trace["min_swim_fatigue"] is None:
-            return "did not swim after Water Walking expired"
+        if trace["min_swim_fatigue"] is None or "continuing checked swim after expected expiry" not in log:
+            return "did not continue the approved swim when Water Walking expired"
     if case.effect and "Crossing effect applied" not in log:
         return "effect fixture did not run"
     if case.effect == "WaterWalking" and case.result == "pass":
         if trace["min_swim_fatigue"] is not None or not any("Water Walking" in line for line in prompts):
             return "Water Walking did not keep the player above the water"
-    if case.effect in ("cast", "expire", "wade"):
+    if case.effect in ("cast", "wade"):
         walking = ["Water Walking" in line for line in prompts]
         if walking != [case.effect != "cast", case.effect == "cast"]:
             return "missing change of water movement"
@@ -1117,10 +1703,7 @@ def check(case, directory, result, trace):
                            for row in rows)
         if not reached_side or trace["min_swim_fatigue"] is not None or not trace["ended_on_ground"]:
             return "did not land on the side walkway and return to the goal on dry ground"
-    if case.effect == "wounded":
-        if "CrossingLethalDrop" not in log:
-            return "missing lethal slope refusal"
-    elif case.effect == "restart" and case.start and case.start[2] < 0:
+    if case.effect == "restart" and case.start and case.start[2] < 0:
         if not prompts or "Swim about" not in prompts[0] or "Descend" in prompts[0] or "Jump" in prompts[0]:
             return "expected just the remaining swim to shore"
     elif case.effect == "restart" and case.start:
@@ -1180,22 +1763,50 @@ def main():
     parser.add_argument("--output", type=Path, default=ROOT / "build-autowalk")
     parser.add_argument("--shape", choices=("off0", "off1", "off2"), default="off1")
     parser.add_argument("--visible", action="store_true")
+    parser.add_argument("--measure-return", action="store_true",
+                        help="simulate looking up and swimming forward after arrival at a submerged object or door")
+    parser.add_argument("--replay", type=Path, help="run the broadsword cases on a copy of the reported save")
     parser.add_argument("--fps-limit", type=int, default=60, help="frame rate cap in test profiles (default 60)")
     args = parser.parse_args()
     if args.fps_limit < 1:
         parser.error("--fps-limit must be positive")
+    if args.replay:
+        if not args.replay.is_file() or args.replay.suffix.lower() != ".omwsave":
+            parser.error("--replay requires an existing .omwsave file")
+        if any(case.route != "broken-broadsword" or case.start or case.swimmer
+               for case in (CASES[name] for name in args.cases)):
+            parser.error("select the broadsword cases at the saved position with --cases for --replay")
     args.output.mkdir(parents=True, exist_ok=True)
     job = Path(tempfile.mkdtemp(prefix="crossings-", dir=args.output.resolve()))
     print(f"Results in {job}", flush=True)
     results = []
     for name in args.cases:
         case = CASES[name]
-        route, config, settings = prepare(job, name, case, args.shape)
+        if args.replay:
+            case = replace(case, walk=False, calm_npcs=False)
+        route, config, settings = prepare(job, name, case, args.shape, bool(args.replay))
+        if args.measure_return:
+            if case.result != "pass" or route["kind"] not in ("object", "door"):
+                parser.error("--measure-return requires an arrival case for a submerged object or door")
+            route["measureReturn"] = True
+        if args.replay and case.result == "pass":
+            # An attack in the water can require a second decision before diving.
+            route["crossings"].extend(["repeat", "confirm"])
+        # Keep the fixture's travel budget separate from the scripted holds.
+        route["timeout"] = route.get("timeout", 60) + decision_seconds(route["crossings"])
         directory = job / name
         result = run_route(args.engine.resolve(), directory, route, args.visible, config=config, settings=settings,
-                           fps_limit=args.fps_limit)
+                           fps_limit=args.fps_limit, replay=args.replay)
         trace = trace_summary(directory)
+        if args.replay and case.result == "pass" and (directory / "openmw.log").exists():
+            log = (directory / "openmw.log").read_text(encoding="utf-8", errors="replace")
+            if re.search(r"autowalk crossing offered In combat\..*risk has changed", log):
+                case = replace(case, choices=("confirm", "confirm"))
         error = check(case, directory, result, trace)
+        if args.measure_return and not error:
+            ascent = trace.get("dive", {}).get("manual_return", {})
+            if not trace["ended_swimming"] or ascent.get("seconds", 0) <= 0 or ascent.get("health", 0) <= 0:
+                error = "did not swim up to air after the underwater arrival"
         results.append(dict(case=name, result=result, error=error, trace=trace, fps_limit=args.fps_limit))
         (job / "summary.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
         print(name, result, error or "OK", flush=True)

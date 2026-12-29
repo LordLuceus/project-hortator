@@ -109,6 +109,7 @@ namespace MWAccessibility
         std::optional<osg::Vec3f> mRimDirection;
         std::deque<osg::Vec3f> mOnward;
         std::shared_ptr<const DescentGuide> mNext;
+        WalkLanding mLanding;
     };
 
     struct WalkDescent

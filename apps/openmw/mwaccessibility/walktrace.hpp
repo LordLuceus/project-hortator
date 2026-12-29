@@ -31,6 +31,7 @@ namespace MWAccessibility
         float mLoss = 0;
         float mFall = 0;
         float mTerrain = 0;
+        float mDrowning = 0;
         bool mHurt = false;
         bool mJump = false;
 
@@ -60,7 +61,7 @@ namespace MWAccessibility
         void reported()
         {
             mSamples.clear();
-            mLoss = mFall = mTerrain = 0;
+            mLoss = mFall = mTerrain = mDrowning = 0;
             mNextReport = mElapsed + 2;
         }
     };

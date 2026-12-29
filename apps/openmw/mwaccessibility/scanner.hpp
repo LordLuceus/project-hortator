@@ -367,7 +367,7 @@ namespace MWAccessibility
         // and suppress the default crosshair-based Activate.
         bool activateTarget();
         void focusCamera();
-        void walkToTarget();
+        void walkToTarget(bool direct = false);
         // Teleport escape hatch: blink the player (and nearby followers) to the
         // selected target. Guarded by a hard block during character generation,
         // a distance cap (so it can't be abused as fast travel), and a warning

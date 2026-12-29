@@ -89,17 +89,17 @@ namespace MWAccessibility
         WalkReach mOnBank;
         WalkReach mHazard;
         std::function<bool(const osg::Vec3f&, bool swimming)> mReached;
-        // Try a verified gap or descent at an unsupported edge. Distance and
-        // earlier damage matter when considering a later crossing.
+        // A later launch needs the distance already travelled for the
+        // spell forecast. Damage affects route cost, never eligibility.
         std::function<std::unique_ptr<CrossingPlan>(const osg::Vec3f& from, const osg::Vec3f& lip,
-            const osg::Vec3f& direction, float distance, float damage, bool obstructed)>
+            const osg::Vec3f& direction, float distance, bool obstructed)>
             mLaunch;
         WalkGuides mGuides{};
         // A new mesh island may have a useful corridor beyond the first
         // barrier. It is only a guide. Every step still needs support.
         std::function<std::deque<osg::Vec3f>(const osg::Vec3f&)> mCorridor{};
         std::function<std::unique_ptr<CrossingPlan>(
-            const osg::Vec3f& from, const osg::Vec3f& first, const osg::Vec3f& direction, float damage)>
+            const osg::Vec3f& from, const osg::Vec3f& first, const osg::Vec3f& direction)>
             mField{};
         // A checked swim can reach a bank where a direct walk breaks down.
         // Reuse its turns as a guide for finding a different continuation.
@@ -205,9 +205,12 @@ namespace MWAccessibility
     std::deque<osg::Vec3f> bankDetour(
         const WalkSurface& surface, const Crossing& crossing, const osg::Vec3f& pos, float yaw);
 
-    // Keep only the first decision. A completely dry walk uses mApproach
-    // alone. Replan from the actual landing before the next decision.
-    void firstLeg(const Journey& journey, CrossingPlan& plan);
+    // Keep only the first decision. Return the unapproved part of the
+    // journey for estimates. Replan from the actual landing on arrival.
+    std::span<const JourneyStep> firstLeg(const Journey& journey, CrossingPlan& plan);
+
+    // Time on the way to a later dive, starting at the first landing.
+    float onwardSeconds(std::span<const JourneyStep> steps, osg::Vec3f from, float walking, float swimming);
 }
 
 #endif

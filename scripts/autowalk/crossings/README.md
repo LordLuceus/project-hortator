@@ -1,4 +1,4 @@
-# Hazardous crossing checks (MW-42)
+# Hazardous crossing checks (MW-42 and MW-45)
 
 Run from the repository root with a working OpenMW profile, Morrowind and a
 [route harness](../README.md) build. The full suite needs Tamriel Rebuilt
@@ -10,10 +10,209 @@ Use `--visible` on Windows to watch. No Quicksave is needed. Use the runner
 below to set the character's skills and effects. The route JSON alone
 doesn't grant Slowfall.
 
+Run `python scripts/autowalk/crossings/test_run.py` for offline checks
+of save isolation, return-test options, test loads, scripted holds and dive measurements.
+A case can use `burden` on its own to load the character without also giving
+them a spell or changing their health. The log must show the requested load.
+The runner adds one second per prompt response, including Home, and
+any deliberate 10- or 25-second wait to the route timeout. These holds
+still count toward the elapsed time in the result. The progress,
+arrival and consent checks run as usual.
+
 For a start on foot the runner checks the order of water confirmations
 and entries into swimming depth. It fails on an unapproved swim even
-when the character gets back to shore and reaches the target.
+when the character gets back to shore and reaches the target. The `slip`
+fixture deliberately immerses the player before takeoff and checks that
+auto-walk discards consent and surfaces without jumping.
 See [how the monitor checks permission](../EXPLORATION.md#checking-permission-to-swim).
+
+## Choosing a dangerous crossing (MW-45)
+
+Use the local Broken Broadsword save for the original character and
+approach. Change the path to your copy. The harness makes a private
+copy per attempt. It keeps the character, enemies and movement settings.
+Without `--replay`, these cases use the usual test character instead.
+The save and route require the matching Tamriel Rebuilt data.
+Use `broadsword-hill` without `--replay` to check the earlier, higher
+starting position. An entry search limit and a shortage of air have
+separate diagnostics.
+
+```powershell
+$save = "path/to/broken_broadsword.omwsave"
+python scripts/autowalk/crossings/run.py --replay $save --cases broadsword broadsword-short broadsword-long broadsword-cancel
+python scripts/autowalk/crossings/run.py --cases para-ad para-ad-short para-ad-long para-ad-return-risk para-ad-loaded para-ad-drown para-ad-interrupt pier-blocked
+```
+
+The first case adds no spell. The short and long cases add timed Water
+Breathing for 12 and 180 seconds. `broadsword-partial` and
+`para-ad-partial` add 70 and 25 seconds respectively. At the first warning, the
+forecast should leave some cover for the dive, with ordinary breath
+enough to finish the return. Check the actual time left in `openmw.log`.
+A long approach can use up the entire spell. If this changes the risk,
+expect a new warning before the dive. The save can have its own effects.
+A new attacker can also cause another pause at the dive turn. The replay
+accepts the revised risk.
+
+- `autowalk dive estimate` records seconds to the dive, time underwater
+  and time to retrace the route. `breathing` is the current spell time.
+  `coverage` is the part expected to remain at the dive. Add `breath` for
+  ordinary air after expiry. Compare projected damage on the way down
+  with total damage on an immediate return.
+- `autowalk crossing offered` and `details` record the spoken messages.
+  Compare the confirmed risk with `autowalk diving` and the final row
+  of `trace.csv`. Subtract `walkSeconds` at first confirmation from
+  `walkSeconds` at the dive for actual approach time excluding pauses.
+  The return time is an estimate. **The player must surface manually.**
+- `para-ad-return-risk` starts with four health and full breath. The
+  forecast should put the lethal risk on the return to air. Confirming
+  must still let the swimmer reach the door. The door can come within
+  reach before the swimmer uses the full estimated time.
+- `para-ad-loaded` walks with Speed 35 and a 45-point Burden effect. The
+  forecast predicts death before arrival. Check that the character reaches
+  the door with no air, that the accepted loss matches the drowning damage
+  and that auto-walk releases control at the door.
+- `para-ad-drown` checks for normal death after running out of air.
+  `para-ad-interrupt` sends the player's forward key while submerged.
+  `pier-blocked` still requires a failed search for a clear dive.
+
+In `summary.json`, `trace.dive.estimates` keeps each forecast in order.
+`approach_seconds` and `dive_seconds` measure the walk and descent from
+the game clock. `submerged_seconds` measures the last uninterrupted time
+underwater from the trace, to within one sample. `breath_left` is the
+ordinary breath remaining at the end.
+
+To time an immediate return in open water, add `--measure-return` to an
+arrival test. The harness must first detect a stop underwater, in reach,
+with movement released. It then aims up and applies forward input with
+auto-walk off. If the character makes no upward progress for 0.75 seconds,
+the harness tries an angled stroke in a new direction. The trace ends
+before this separate action. Look for `trace.dive.manual_return` in the
+summary, including `seconds`, `minBreath`, the number of `turns` and
+`health`. A failed return records `failure` and the time until the
+attempt ended. For example, `death-on-return` means the character
+reached the target and died after auto-walk released control. Avoid this
+check under an overhang.
+
+```powershell
+python scripts/autowalk/crossings/run.py --measure-return --replay $save --cases broadsword broadsword-short broadsword-partial broadsword-long
+python scripts/autowalk/crossings/run.py --measure-return --cases para-ad para-ad-short para-ad-partial para-ad-long
+python scripts/autowalk/crossings/run.py --cases tower tower-lethal tower-lethal-cancel high-protected high-lethal high-cancel high-interrupt
+python scripts/autowalk/crossings/run.py --cases high-covered high-delay high-delay-cancel high-expire high-jump-expire
+python scripts/autowalk/crossings/run.py --cases high-fly-expire high-fly-lethal dive-fly-expire
+python scripts/autowalk/crossings/run.py --cases tall-terraces tall-terraces-lethal tall-terraces-protected tall-terraces-expire
+python scripts/autowalk/crossings/run.py --cases tall-terraces-timed tall-terraces-delay tall-terraces-delay-first
+python scripts/autowalk/crossings/run.py --cases isolated isolated-direct detour detour-direct rail-direct-blocked
+python scripts/autowalk/crossings/run.py --cases gap gap-direct gap-lava gap-lava-stop gap-lava-cancel broken
+python scripts/autowalk/crossings/run.py --cases late-gap-lava late-gap-lava-cancel late-landing late-landing-cancel
+python scripts/autowalk/crossings/run.py --cases choice-lethal choice-around
+python scripts/autowalk/crossings/run.py --cases detour-opens detour-opens-cancel detour-around gap-opens gap-opens-cancel gap-around
+python scripts/autowalk/crossings/run.py --cases late-lava late-lava-cancel
+python scripts/autowalk/crossings/run.py --cases acid acid-cancel adjoining adjoining-cancel
+python scripts/autowalk/crossings/run.py --cases changed-field changed-field-cancel acid-start acid-start-go
+python scripts/autowalk/crossings/run.py --cases moving-field moving-field-cancel
+python scripts/autowalk/crossings/run.py --cases wider-field wider-field-cancel steady-field
+python scripts/autowalk/crossings/run.py --cases lava-lethal lava-cancel drop-lava-stop high-hit slip attack attack-cancel
+python scripts/autowalk/crossings/run.py --cases lava-landing lava-landing-cancel lava-end lava-end-cancel
+python scripts/autowalk/crossings/run.py --cases island-exhausted island-exhausted-go island-collapse
+python scripts/autowalk/crossings/run.py --cases dive-delay-air dive-delay-fly terrace-air-delay
+python scripts/autowalk/crossings/run.py --cases guard-tower guard-tower-cover
+```
+
+Check the first warning before Home. The lethal cases must log the accepted
+`risk` and reach zero health after confirmation and entry, ending with
+`reason=death`. In `terrace-air-delay`, a delay changes the air budget
+for the later dive. Cancel at the first edge, before either descent.
+In `guard-tower-cover`, the first warning accounts for the walk and
+surface swim after the landing. The spell should cover the later dive
+even with limited ordinary breath. Check both forecasts against the time
+left at the dive turn.
+
+`island-collapse` drains fatigue once the player is swimming. Check for
+an exhaustion warning, negative fatigue, lost breath and drowning damage
+on the agreed surface swim. Compare `slip`, where the player ends up in
+water before the planned entry and auto-walk must stop.
+
+The cancellation cases must stay on the starting side. In `high-interrupt`,
+the player sends a movement key after going over the edge. Expect
+auto-walk to release the controls and a fatal impact to follow.
+The short Jump effect in `high-jump-expire` cannot reduce damage at
+impact. Expect a single warning accounting for its expiry.
+In `high-covered`, a 12-second Slowfall spell protects the landing.
+Check the estimated descent time against the time from entry to impact.
+The vertical part of this fall depends on gravity and Slowfall. In
+`high-delay-cancel`, the delay leaves too little time on the spell.
+Expect a fresh warning while the character can still turn back.
+
+In `dive-fly-expire`, Levitation ends before the dive. The target is
+deep enough that even at the edge of the arrival radius the character
+must put their head underwater. Check for actual immersion and arrival.
+
+In `tall-terraces`, check the combined cost and cancel on the middle
+terrace. In `tall-terraces-lethal` and `tall-terraces-expire`, both drops
+are approved separately. The second fall kills the player, including
+with the short Jump spell. Permanent Slowfall protects both landings in
+`tall-terraces-protected`. A timed spell covers both in `tall-terraces-timed`.
+In `tall-terraces-delay`, wait on the approach until Slowfall covers
+only the first landing. Check that the warning identifies the later
+fall and that cancelling keeps the player above both terraces. In
+`tall-terraces-delay-first`, accept the revised warning, land on the
+middle terrace and cancel the separate choice for the second fall.
+
+In `isolated` there is no way onward from the landing. The `-direct`
+cases request one crossing with Alt + Shift + Enter.
+`gap-lava` must warn about a jump onto damaging ground even though
+there is no route onward. Check death at four health, stopping on
+the tile at full health and cancellation before the launch. `broken`
+has too little jump range. The landing changes during the approach
+in `late-gap-lava` and `late-landing`. Both require a fresh choice
+before the first jump or drop.
+
+`detour-direct` also requires the alternative walk around the lava.
+With four health left, `choice-lethal` must warn and then take the
+lethal shortcut. `choice-around` cancels the same offer, requests an
+ordinary walk and must arrive with all four health points.
+`rail-direct-blocked` must stay behind a high wall. In `detour-opens`
+a dry walkway appears during the warning. The same happens beside a
+jump in `gap-opens`. The next decision must offer both routes.
+In `detour-around` and `gap-around`, Escape followed by Shift + Enter
+must reach the target by walking around the hazard without jumping,
+taking damage or getting in the water.
+In `late-lava` and `late-lava-cancel`, a damaging surface
+appears during an ordinary walk. The character must stop before contact.
+Confirm to continue across it or cancel and stay on solid ground.
+In `changed-field`, a script replaces lava with acid on the approach.
+The revised warning must identify the new surface and its unknown
+damage rate. Check that cancelling leaves the player unharmed.
+In `moving-field`, the same lava tile slides over the planned stopping
+point during a straight approach. Check that both decisions occur on
+dry ground before the first damage. In `moving-field-cancel`, stay
+clear of the lava after cancelling the new offer.
+
+In `wider-field`, one corner of the original tile slides farther across
+the path. Its damage rate stays the same and the exit stays clear. The
+new estimate at walking speed should exceed the player's 37 health.
+Listen for a revised warning of likely death. Confirm to cross once.
+In `wider-field-cancel`, cancel the second warning and check for no
+damage. In `steady-field` the tile stays put and one decision suffices.
+
+In `acid-start` and `acid-start-go` the player starts on a scripted
+damage tile. Check the warning about damage resuming and compare
+the health samples during the pause with those after confirmation.
+The script must resume and inflict damage when the player starts to
+walk off the tile.
+The two `acid` checks use an isolated script that passes a
+variable to `HurtStandingActor`. The warning must identify the unknown
+rate, and only the approved crossing can take damage. In `adjoining`
+there is no room to stop between lava and acid. Listen for both names
+in the same choice. In `lava` the two fields are far enough apart to
+require separate decisions.
+The `attack` fixtures start combat and apply a small hit during the
+approach. They require a new decision before takeoff.
+`lava-landing` drops onto a damaging surface. `lava-end` walks onto
+it. Neither fixture has a dry exit. Both must warn about continued
+damage and preserve the option to cancel on the starting side.
+
+## Running other routes
 
 ```powershell
 .\build_dev.bat
@@ -137,12 +336,13 @@ decisions**. Check for three landings on foot, followed by a drop into
 deep water and the swim to the grate. In the log, `dropsToWater` should
 count down from 3 to 0 at takeoff. The `-ledge` and `-bank` cases cancel
 on different levels before entering the water. With only three seconds
-of breath, the walk must refuse before the first drop.
+of breath, `puzzle-canal-air` must warn about the dive before the
+first drop and hold for cancellation.
 
 The two lower approaches climb a ramp to reach a suitable edge. The
 Underworks approach also needs a turn underwater. At Para-Ad Grotto,
-check for a breath warning that prevents the dive, then repeat with
-Water Breathing and check for arrival.
+check for a drowning warning, then confirm and check for arrival.
+Repeat with short and lasting Water Breathing.
 
 The `gorne-railing` case starts on a high balcony. The current character
 can jump the lower walls at Koranyon and Oran Manor. The higher rail at
@@ -156,13 +356,19 @@ python scripts/autowalk/crossings/run.py --cases baris baris-bedroll baris-barre
 python scripts/autowalk/crossings/run.py --cases baris-cancel baris-air baris-breathe vesi-kollop vesi-kollop-bedroll vesi-kollop-cancel
 python scripts/autowalk/crossings/run.py --cases vassamsi mudan clovis-gold remote-crate overgrown-chest lugrub
 python scripts/autowalk/crossings/run.py --cases ules ules-swimmer gol-swimmer
+python scripts/autowalk/crossings/run.py --cases broadsword-swimmer para-ad-swimmer
+python scripts/autowalk/crossings/run.py --cases broadsword-intercept para-ad-intercept
 ```
 
 The Narsis cases start near the alchemist’s door. In `narsis-kollop`,
 accept one crossing to the submerged shell. The trace must show a
 swim, a stretch on foot and a return to swimming before arrival.
 The shell may be within reach before the character’s head goes under.
-The companion case `narsis-cancel` must stay on land.
+The companion case `narsis-cancel` must stay on land. To vary foot
+placement at the turn on the shoal, repeat `narsis-kollop` with
+`--fps-limit 30`, `--fps-limit 45` and `--fps-limit 90`. If a foot
+catches, check the `wading step` log for a tested departure and a
+connection back into the same channel.
 
 The Vesi-Dur Grotto cases target Baris the Diver or a nearby Kollop.
 The first three Baris cases start at the shore positions from the
@@ -186,9 +392,24 @@ to the axe.
 
 `clovis-gold` checks stepping off a short ledge before turning down.
 `remote-crate` starts submerged and comes up for air before a proposal.
-`overgrown-chest` needs a turn under a low roof. The two `-swimmer` cases
-put a colliding actor in the surface route. Require a checked detour
-around that actor and arrival at the original destination.
+`overgrown-chest` needs a turn under a low roof. The `-swimmer` cases
+place a colliding actor ahead of the swimmer near a turn. Placement
+uses the player's heading once, so a change in the initial channel
+can't leave the actor out of the way. Require a checked detour around
+that actor and arrival at the original destination. The Broadsword and
+Para-Ad cases must rejoin the surface leg before diving. These use fresh
+starts so the saved game replay has no added swimmer.
+
+The `-intercept` cases add a second swimmer as the player turns to
+go round the first. The first sideways stroke must stall. Look for
+`Crossing interception`, then one `changeSide=1` before the dive.
+The swimmer must still reach the original object or door underwater.
+The alternative must clear all three strokes within the original detour
+allowance. A shorter turn can help if contact moved the swimmer back.
+These fixtures use the default rotating box. With a different collision
+shape, the character can slide past the first body without turning.
+Reaching the target that way does not exercise the change of side,
+so the interception check still fails.
 
 ## Timing a standing jump
 
@@ -257,7 +478,8 @@ different frame rates to check braking on the final approach.
 To check a blocked walk, run the two deck tests. A stationary NPC appears
 after planning, once in the centre and once near the edge. Both require
 a measured walk around the NPC with collision still on. The second test
-requires the wider side of the deck.
+requires the wider side of the deck. It uses walking speed because a
+running character can slide past without triggering the detour.
 
 ```powershell
 python scripts/autowalk/crossings/run.py --cases actor actor-side
@@ -292,14 +514,17 @@ For short dives from the surface, run
 ```powershell
 python scripts/autowalk/crossings/run.py --cases vivec-dive vivec-dive-air vivec-dive-breathe
 python scripts/autowalk/crossings/run.py --cases pearl-dive pearl-dive-air pearl-dive-breathe
+python scripts/autowalk/crossings/run.py --cases pearl-under pearl-under-cancel pearl-under-breathe
 ```
 
 The first group uses the [Vivec swim control](../collision/routes/vivec-dive.json).
 The second starts in the water near the Ebon Tower pearl. Check the starting
 position, submersion and arrival. With only three seconds of breath the
-character should stay at the surface and hear the reason. With Water
-Breathing, the same short dive should be possible. No landing, approval
-or approach from an earlier walk is reused.
+character should wait at the surface for a decision, then dive on
+confirmation. With enough Water Breathing the short dive can start
+directly. The `pearl-under` cases start underwater. Check for zero
+approach time and extra time to swim up after retracing the route.
+No approval or approach from an earlier walk is reused.
 
 ## Checking the uphill return
 
@@ -576,7 +801,8 @@ walkway at Vivec, run
 
 ```powershell
 python scripts/autowalk/crossings/run.py --cases kreshweed kreshweed-cancel kreshweed-unprotected
-python scripts/autowalk/crossings/run.py --cases side far-side side-cancel side-collapse side-isolated
+python scripts/autowalk/crossings/run.py --cases side far-side side-cancel side-collapse side-isolated side-plunge
+python scripts/autowalk/crossings/run.py --cases side-expire side-dispel island-expire gol-expire
 python scripts/autowalk/crossings/run.py --cases kreshweed-no-run tower-no-run
 python scripts/autowalk/crossings/run.py --cases kreshweed-sparse tower-sparse
 python scripts/autowalk/crossings/run.py --cases kreshweed-sparse-spell tower-sparse-spell
@@ -627,8 +853,8 @@ reach. The second land-to-land swim crosses the water at Vivec.
   details on Home for the move to a different edge. After confirmation
   the character walks along the upper level and turns. Check for a full
   stop before the jump over the low lip with Slowfall. The character
-  descends into deep water, swims and finishes on land. Both cancellation
-  and refusal for the unprotected character must leave the player at the start.
+  descends into deep water, swims and finishes on land. Cancelling with
+  or without protection must leave the player at the start.
 - `kreshweed-no-run` and `tower-no-run` repeat the two Ebon Tower trips
   with Always Run off. The swimmer must get past the sloping bank without
   stalling, reach the plant on foot or dive to the shell, and finish
@@ -642,8 +868,8 @@ reach. The second land-to-land swim crosses the water at Vivec.
   the hillside after landing with 54 health and no Slowfall. Expect a new
   warning for the remaining descent and swim, then arrival at the plant
   or shell without another jump or further damage. `kreshweed-landing-cancel`
-  must stay put after Escape. `kreshweed-landing-low` checks refusal
-  at 25 health.
+  must stay put after Escape. `kreshweed-landing-low` checks the
+  lethal warning and cancellation at 25 health.
 - `kreshweed-listen` reads the full plan six times with Home. The initial
   warning must be short, the spell countdown must stay fixed and Escape
   must release the pause. The suite also checks for the pause tag before
@@ -662,9 +888,9 @@ reach. The second land-to-land swim crosses the water at Vivec.
   with a hillside landing, and arrival after the spell expires. Health
   loss must stay within the announced estimate. `kreshweed-expire`
   uses `advance` ten times to simulate an external loss of the pause
-  until the spell runs out. The first confirmation
-  must produce a fresh warning and cancellation must leave the player
-  at the start. `kreshweed-long` uses one point for 60 seconds. It must
+  until the spell runs out. With the same landing and the loss of
+  protection already disclosed, one confirmation must suffice.
+  `kreshweed-long` uses one point for 60 seconds. It must
   protect the landing and expire during the swim without a second prompt.
 - `kreshweed-loaded` and `kreshweed-loaded-run` use Burden to reproduce
   the saved character's 289.3 load out of 330 capacity with Always Run
@@ -679,11 +905,20 @@ reach. The second land-to-land swim crosses the water at Vivec.
   walk back to the goal without jumping or entering the water. In
   `side-collapse` the landing disappears after confirmation. The character
   must stop on the upper level and report that the landing could not
-  be verified. The same check applies to `side-collapse`. In `side-isolated` the lower walkway does
-  not connect to the target, so auto-walk must refuse.
+  be verified. In `side-isolated` the lower walkway has no connection
+  to the target. A plunge straight ahead ends in water. Check that the
+  warning makes no promise of getting ashore and cancel on dry ground.
+  `side-plunge` accepts the same drop and must stop in the water.
+  In `side-expire`, Water Walking expires as predicted during the drop.
+  In `side-dispel` the script removes a lasting effect in mid-air.
+  Confirm the new warning in the second case. Both must end with
+  `one-way-complete` and released controls at the same landing.
+  Compare `island-expire` and `gol-expire`, which continue to shore.
 - `tower` uses permanent Slowfall. Expect one announced jump over the lip,
   a descent, a swim and a dive. The unprotected test character has too little
-  health for the predicted fall. It must stay put.
+  health to survive the upper damage estimate. `tower-unprotected` cancels
+  when warned of possible death. `tower-lethal` starts with eight health,
+  accepts the likely fatal fall and checks for death on impact.
 - `tower-fly` and `gol-fly` use Levitation. Expect a warning and a flight
   over the water with no jump. Only the underwater target requires a dive.
 
@@ -719,11 +954,11 @@ reach. The second land-to-land swim crosses the water at Vivec.
   spell. The expiry checks use 14 seconds on the shorter island trip and
   15 seconds at Gol Mok so the effect ends before the shallows on either
   approach. Both require a remaining-time warning and actual
-  swimming after Water Walking ends. `gol-cast` waits until the swimmer
-  changes exterior cells. A change
-  in effects requires a second warning and confirmation after the player
-  has come to rest, even if they drift back across the cell boundary. All
-  eight routes must end on land without jumping.
+  swimming after Water Walking ends, with no second prompt for that
+  expiry. `gol-cast` waits until the swimmer changes exterior cells.
+  A newly cast spell requires a second warning and confirmation after
+  the player comes to rest, even if they drift back across the cell
+  boundary. All eight routes must end on land without jumping.
 - `gol-wade` and `island-wade` remove Water Walking over shallow ground
   after the character has crossed deep water. At the shoal on the Gol Mok
   route, check for a new prompt while standing on the bottom and a further
@@ -768,12 +1003,16 @@ reach. The second land-to-land swim crosses the water at Vivec.
 ### Diving and breath reserves
 
 - `dive-air` and `terrace-air` use a disposable plugin that sets
-  `fHoldBreathTime` to three seconds. Both must refuse before moving,
-  including when a one-way descent precedes the dive. `dive-air-spell`
-  and `terrace-air-spell` add Water Breathing and must arrive.
+  `fHoldBreathTime` to three seconds. Both warn before moving.
+  `dive-air` accepts the dive. `terrace-air` accepts only the first
+  drop and cancels on the dock. `dive-air-spell` and `terrace-air-spell`
+  add Water Breathing and must arrive.
 - `ministry-drop` and `canal-dive` target the same grate in Vivec.
-  The former must decline a drop obstructed by a high platform. The
-  latter reaches the grate from canal level after a confirmed crossing.
+  A high platform blocks the direct plunge from the Ministry. Cancel
+  the proposed fall onto solid ground. With `ministry-lethal` the
+  player accepts that fall and dies on impact. `ministry-protected`
+  adds Slowfall and checks that the trip to the grate requires another
+  decision after landing. `canal-dive` starts from canal level.
   The grate can support the player's feet at the end of the swim. The
   harness checks activation reach at the actual stopping position.
   `arena-dive` allows three minutes for a long surface swim and dive.
@@ -790,7 +1029,7 @@ reach. The second land-to-land swim crosses the water at Vivec.
   `delay` action confirms the route and holds movement for ten seconds
   while the game runs. The walker must request a new decision before
   takeoff. Both tests cancel it. `kreshweed-lethal` starts with less
-  health and must stop before jumping. The two `-delay-accept` variants
+  health and cancels at the revised lethal warning. The two `-delay-accept` variants
   accept the new warning and must arrive. `dive-delay-air` with reduced
   breath and `dive-delay-fly` check timed Water Breathing and Levitation.
   Each must stop at the edge before entering the water.

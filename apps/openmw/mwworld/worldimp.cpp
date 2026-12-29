@@ -2441,15 +2441,17 @@ namespace MWWorld
                 continue;
 
             MWMechanics::DynamicStat<float> health = stats.getHealth();
+            const float before = health.getCurrent();
             const float damage = healthPerSecond * MWBase::Environment::get().getFrameDuration();
-            health.setCurrent(health.getCurrent() - damage);
+            health.setCurrent(before - damage);
             stats.setHealth(health);
 
             if (healthPerSecond > 0.0f)
             {
                 if (actor == getPlayerPtr())
                 {
-                    MWAccessibility::Scanner::instance().autoWalker().accountCrossingDamage(damage, object);
+                    MWAccessibility::Scanner::instance().autoWalker().accountCrossingDamage(
+                        before - stats.getHealth().getCurrent(), object);
                     MWBase::Environment::get().getWindowManager()->activateHitOverlay(false);
                 }
 
@@ -2479,15 +2481,17 @@ namespace MWWorld
                 continue;
 
             MWMechanics::DynamicStat<float> health = stats.getHealth();
+            const float before = health.getCurrent();
             const float damage = healthPerSecond * MWBase::Environment::get().getFrameDuration();
-            health.setCurrent(health.getCurrent() - damage);
+            health.setCurrent(before - damage);
             stats.setHealth(health);
 
             if (healthPerSecond > 0.0f)
             {
                 if (actor == getPlayerPtr())
                 {
-                    MWAccessibility::Scanner::instance().autoWalker().accountCrossingDamage(damage, object);
+                    MWAccessibility::Scanner::instance().autoWalker().accountCrossingDamage(
+                        before - stats.getHealth().getCurrent(), object);
                     MWBase::Environment::get().getWindowManager()->activateHitOverlay(false);
                 }
 

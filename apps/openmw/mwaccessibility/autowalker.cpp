@@ -839,7 +839,22 @@ namespace MWAccessibility
         return {};
     }
 
-    bool AutoWalker::start(const MWWorld::Ptr& target)
+    bool AutoWalker::requestCrossing()
+    {
+        const auto player = MWBase::Environment::get().getWorld()->getPlayerPtr();
+        if (auto plan = directCrossing(player, targetPosition()))
+        {
+            mLandRoute = true;
+            offerCrossing(std::move(*plan));
+            return true;
+        }
+        mBlockage.mType = WalkBlockage::Type::NoCrossing;
+        mUnreachable = true;
+        cancel();
+        return false;
+    }
+
+    bool AutoWalker::start(const MWWorld::Ptr& target, bool direct)
     {
         if (target.isEmpty())
             return false;
@@ -865,6 +880,8 @@ namespace MWAccessibility
         // it's a wandering actor that has since moved (see mTargetMoving).
         mTargetStartPos = targetPosition();
         beginTrace();
+        if (direct)
+            return requestCrossing();
         // An item inside furniture may have no walkable point at its
         // position. Prefer the current spot if we can already interact.
         if (!target.getClass().isActor() && !target.getClass().isDoor() && Scanner::isWithinActivationReach(target))
@@ -891,7 +908,7 @@ namespace MWAccessibility
         return true;
     }
 
-    bool AutoWalker::start(const osg::Vec3f& target, const std::string& name, WaypointKind kind)
+    bool AutoWalker::start(const osg::Vec3f& target, const std::string& name, WaypointKind kind, bool direct)
     {
         mTarget = MWWorld::Ptr();
         mTargetPos = target;
@@ -911,6 +928,8 @@ namespace MWAccessibility
         // A fixed waypoint never moves; record it anyway for symmetry.
         mTargetStartPos = target;
         beginTrace();
+        if (direct)
+            return requestCrossing();
         if (kLogShaftDiag)
             Log(Debug::Warning) << "[a11y] shaftdiag: BUILD archShaft=" << (kUseArchitectureShaft ? 1 : 0)
                                 << " walkTo=" << name;
@@ -1517,7 +1536,7 @@ namespace MWAccessibility
         mPartialRetries = 0;
         mDetourWait = {};
         mRecheckedMesh = false;
-        mWaterRecheck.reset();
+        mHazardRecheck.reset();
         mLeavingWater = false;
         // Clear any deferred-start hold: a fresh walk re-probes the navmesh
         // itself, and a stale flag here would silently freeze the new walk.
@@ -1644,7 +1663,8 @@ namespace MWAccessibility
                          << " target=" << mTrace.mTarget << " start=" << start.x() << "," << start.y() << ","
                          << start.z() << " goal=" << goal.x() << "," << goal.y() << "," << goal.z()
                          << " seconds=" << mTrace.mElapsed << " loss=" << mTrace.mLoss << " fall=" << mTrace.mFall
-                         << " terrain=" << mTrace.mTerrain << " samples=" << mTrace.mSamples.size();
+                         << " terrain=" << mTrace.mTerrain << " drowning=" << mTrace.mDrowning
+                         << " samples=" << mTrace.mSamples.size();
         for (const auto& s : mTrace.mSamples)
         {
             std::ostringstream line;
@@ -1666,7 +1686,24 @@ namespace MWAccessibility
         {
             const auto player = MWBase::Environment::get().getWorld()->getPlayerPtr();
             if (!player.isEmpty())
+            {
                 sampleTrace(player, 0.f, true);
+                if (mCrossing)
+                {
+                    const char* reason = "cancelled";
+                    if (player.getClass().getCreatureStats(player).isDead())
+                        reason = "death";
+                    else if (mArrivedCleanly)
+                        reason = "arrived";
+                    else if (mBlockage.mType != WalkBlockage::Type::None)
+                        reason = walkFailureKey(mBlockage.mType);
+                    else if (mCrossing->mPlan.mOneWay && mCrossing->mCommitted && mCrossing->mPlan.mPath.empty())
+                        reason = "one-way-complete";
+                    Log(Debug::Info) << "[a11y] autowalk crossing ended reason=" << reason
+                                     << " confirmed=" << mCrossing->mConfirmed << " committed=" << mCrossing->mCommitted
+                                     << " acceptedLoss=" << mCrossing->mDamageTaken;
+                }
+            }
             if (!mArrivedCleanly || mTrace.mHurt)
                 reportTrace(mArrivedCleanly ? "arrived" : mUnreachable ? "refused" : "stopped");
             clearWalkControls(player);
@@ -1757,6 +1794,14 @@ namespace MWAccessibility
             {
                 case TerrainRoute::Clear:
                 {
+                    if (offered && offered->crossesField() && !mProgressive)
+                    {
+                        if (auto through = recheckField(player, *offered))
+                        {
+                            offerCrossing(std::move(*through));
+                            return true;
+                        }
+                    }
                     // A refreshed mesh can replace a short, blocked detour
                     // with a much longer walk. Use the new length without
                     // counting the replan as movement or resetting the timer.
@@ -1776,6 +1821,7 @@ namespace MWAccessibility
                     return true;
                 }
                 case TerrainRoute::Offer:
+                    plan.mOnwardGuide = mPathFinder.getPath();
                     offerCrossing(std::move(plan));
                     return true;
                 case TerrainRoute::Detour:
@@ -1788,6 +1834,17 @@ namespace MWAccessibility
                     mStablePath = true;
                     continue;
                 case TerrainRoute::Unsafe:
+                    // The requested destination may itself be on a damage
+                    // field. Offer only the checked approach and exposure.
+                    if (initial && !offered)
+                    {
+                        auto local = directCrossing(player, targetPosition());
+                        if (local && local->crossesField() && local->mStopDamagePerSecond)
+                        {
+                            offerCrossing(std::move(*local));
+                            return true;
+                        }
+                    }
                     break;
             }
             break;
@@ -1861,7 +1918,7 @@ namespace MWAccessibility
             mPathFinder.clearPath();
             return true;
         }
-        bool shortOfBreath = false;
+        std::optional<CrossingPlan> directDive;
         if (!mLandRoute && world->isSwimming(player) && !world->isFlying(player) && world->getRayCasting()
             && (rawEnd - start).length() < 512.f)
         {
@@ -1873,22 +1930,25 @@ namespace MWAccessibility
                 = MWPhysics::CollisionType_World | MWPhysics::CollisionType_HeightMap | MWPhysics::CollisionType_Door;
             if (!world->getRayCasting()->castSphere(start + up, rawEnd + up, std::max(half.x(), half.y()), mask).mHit)
             {
-                // A short dive from the surface still needs air to get
-                // back. If a direct diagonal would leave too little, let
-                // the planner look for a closer place to dive. Never
-                // delay someone already underwater on the way back up.
-                if (submerged && !world->isSubmerged(player) && rawEnd.z() < start.z())
+                // A direct descent can be shorter than a surface search, but
+                // low air is still a decision. Prefer a closer dive turn if
+                // available and retain the clear diagonal as a fallback.
+                bool prompt = false;
+                if (submerged && (world->isSubmerged(player) || rawEnd.z() < start.z()))
                 {
-                    const auto& cls = player.getClass();
-                    const auto& stats = cls.getNpcStats(player);
-                    const auto distance = (rawEnd - start).length();
-                    const auto speed = cls.getSwimSpeed(player);
-                    const auto breath = stats.getTimeToStartDrowning();
-                    shortOfBreath = !hasDiveReserve(distance, speed, breath, crossingEffects(player).mWaterBreathing);
-                    Log(Debug::Info) << "[a11y] autowalk direct dive distance=" << distance << " speed=" << speed
-                                     << " breath=" << breath << " reserve=" << !shortOfBreath;
+                    CrossingPlan dive;
+                    dive.mGoal = rawEnd;
+                    dive.mSubmergedStart = world->isSubmerged(player);
+                    dive.mPassage = dive.mSubmergedStart;
+                    dive.mDepth = waterLevelAt(player, rawEnd).value_or(start.z()) - rawEnd.z();
+                    dive.mPath.push_back(rawEnd);
+                    directDive = remainingWaterCrossing(player, dive);
+                    if (directDive)
+                        updateCrossingRisk(player, *directDive);
+                    prompt = !directDive || directDive->mDive.shortOfAir() || directDive->mLowFatigue
+                        || directDive->mInCombat;
                 }
-                if (!shortOfBreath)
+                if (!prompt)
                 {
                     mStablePath = true;
                     mEffectiveTarget = rawEnd;
@@ -2094,18 +2154,17 @@ namespace MWAccessibility
             return !mLandRoute || mWaypointKind == WaypointKind::Exact
                 || walkSurface(*world, player).step(feet, feet, true).has_value();
         };
-        // A fresh start in open water still needs a checked channel and
-        // enough breath to dive and surface. The short, unobstructed swim
-        // above and the emergency return from below the surface are separate.
-        if (submerged && world->isSwimming(player) && !world->isSubmerged(player) && !world->isFlying(player))
+        // A fresh request in water still needs a checked channel, including
+        // a second target selected during a dive with little air remaining.
+        if (submerged && world->isSwimming(player) && !world->isFlying(player))
         {
             auto plan = planJourney(player, rawEnd, true, reachable, offered, mBlockage.mType,
                 { &mPathFinder.getPath() }, activation.mBounds);
             mPathFinder.clearPath();
+            if (!plan && directDive)
+                plan = std::move(directDive);
             if (!plan)
             {
-                if (shortOfBreath && isIncompleteRoute(mBlockage.mType))
-                    mBlockage.mType = WalkBlockage::Type::Breath;
                 mUnreachable = true;
                 return false;
             }
@@ -2354,6 +2413,23 @@ namespace MWAccessibility
             return false;
         }
 
+        if (mLandRoute && connected && offered && !offered->crossesField() && !usedPathgrid)
+        {
+            // New tiles may connect an ordinary walk while the player is
+            // listening. Keep the original jump or swim if it still checks out.
+            CrossingPlan terrain;
+            if (checkTerrain(player, mPathFinder.getPath(), terrain) == TerrainRoute::Clear)
+            {
+                auto failure = WalkBlockage::Type::None;
+                auto same = planJourney(player, rawEnd, submerged, reachable, offered, failure, {}, activation.mBounds);
+                if (same && !same->mPath.empty() && offered->sameCrossing(*same))
+                {
+                    same->mWalkAround = true;
+                    offerCrossing(std::move(*same));
+                    return true;
+                }
+            }
+        }
         if (mLandRoute && !connected && !usedPathgrid)
         {
             if ((end - start).length() < 700.f && reachable(end) && walkSurface(*world, player).connects(start, end))
@@ -3260,9 +3336,18 @@ namespace MWAccessibility
             return;
 
         // Only subtract a known, accepted source from the monitor's baseline.
-        // Never change health. Unrelated damage, even on the same frame, and
-        // damage beyond the estimate still count towards the normal arrest.
-        if (mCrossing->mDamageTaken + amount > plan.mDamage)
+        // The estimate isn't a cap on consent. Unrelated damage, even
+        // on the same frame, still counts towards the normal arrest.
+        mCrossing->mDamageTaken += amount;
+        mPrevHealth -= amount;
+    }
+
+    void AutoWalker::accountDrowningDamage(float amount)
+    {
+        if (!mActive || amount <= 0.f)
+            return;
+        mTrace.mDrowning += amount;
+        if (!mHasPrevHealth || !mCrossing || !mCrossing->committedToWater())
             return;
         mCrossing->mDamageTaken += amount;
         mPrevHealth -= amount;
@@ -3287,15 +3372,13 @@ namespace MWAccessibility
         if (fighting && awaitingCrossing() && !mCrossing->mAnnounced)
             Log(Debug::Info) << "[a11y] autowalk hit before offer loss=" << mPrevHealth - health
                              << " health=" << health;
-        if (fighting && mCrossing && (mCrossing->mConfirmed || mCrossing->mAnnounced) && !mCrossing->mCommitted)
+        if (fighting && mCrossing && mCrossing->mConfirmed && !mCrossing->mCommitted && !mCrossing->mPlan.mInCombat)
         {
-            mBlockage.mType = WalkBlockage::Type::ApproachHit;
-            Log(Debug::Info) << "[a11y] autowalk crossing stopped at " << pos.x() << "," << pos.y() << "," << pos.z()
-                             << " reason=" << walkFailureKey(mBlockage.mType) << " check=combat committed=0"
-                             << " loss=" << mPrevHealth - health << " health=" << health;
-            MWGui::A11y::say(routeFailure(mTargetName), true);
-            cancel();
-            return true;
+            // A new attacker changes the choice. Hold at the current
+            // position and let the next paused frame include the hit.
+            clearWalkControls(player);
+            mCrossing->replanFrom(player.getCell(), pos);
+            Log(Debug::Info) << "[a11y] autowalk approach hit health=" << health;
         }
         if (hurt && !fighting)
         {
@@ -3538,17 +3621,11 @@ namespace MWAccessibility
             Log(Debug::Info) << "[a11y] autowalk surfacing";
         }
         mSwimTime += dt;
-        const auto& stats = player.getClass().getNpcStats(player);
         const float yaw = player.getRefData().getPosition().rot[2];
         const float depth = player.getCell()->getWaterLevel() - pos.z();
         const float surfaceDepth = 2 * world.getHalfExtents(player, true).z()
             * world.getStore().get<ESM::GameSetting>().find("fSwimHeightScale")->mValue.getFloat();
         const bool submerged = world.isSubmerged(player) || depth > surfaceDepth + 4.f;
-        if (!submerged && stats.getFatigue().getCurrent() <= 5.f)
-        {
-            mBlockage.mType = WalkBlockage::Type::Fatigue;
-            return stop();
-        }
         if (mSwimTime > 15.f)
             return stop();
         float distance = depth;
@@ -3596,6 +3673,7 @@ namespace MWAccessibility
         mBlockage = {};
         mFallArrestEnabled = true;
         mCrossing = std::make_unique<Crossing>();
+        updateCrossingRisk(MWBase::Environment::get().getWorld()->getPlayerPtr(), plan);
         mCrossing->mPlan = std::move(plan);
         mCrossing->mTarget = targetPosition();
     }
@@ -3620,7 +3698,6 @@ namespace MWAccessibility
         if (player.isEmpty())
             return cancel();
         const bool details = mCrossing->mAnnounced;
-        auto plan = mCrossing->mPlan;
         const auto& stats = player.getClass().getCreatureStats(player);
         if (!details)
         {
@@ -3635,33 +3712,35 @@ namespace MWAccessibility
             if ((!mHasPrevHealth || mPrevHealth != stats.getHealth().getCurrent())
                 && checkHazard(player, player.getRefData().getPosition().asVec3(), 0.f))
                 return;
-        }
-        else
-        {
-            // Home reads the full plan without refreshing the approval snapshot.
-            const auto current = crossingEffects(player);
-            if (!plan.mEffects.matches(current, plan.mSeconds, 0.f, plan.mDescentSeconds))
+            auto& plan = mCrossing->mPlan;
+            // A submerged player can spend the last breath between the
+            // route search and the first actually paused frame.
+            if (plan.mSubmergedStart)
             {
-                Log(Debug::Info) << "[a11y] autowalk crossing changed reason=CrossingEffectChanged repeat=1";
-                MWGui::A11y::say("#{Interface:CrossingEffectChanged}", true);
-                cancel();
-                return;
+                plan.mEffects.mWaterBreathing = crossingEffects(player).mWaterBreathing;
+                if (!updateDiveEstimate(player, plan, 0.f))
+                {
+                    mBlockage.mType = WalkBlockage::Type::DiveStalled;
+                    MWGui::A11y::say(routeFailure(mTargetName), true);
+                    return cancel();
+                }
             }
-            plan.mEffects = current;
+            updateCrossingRisk(player, plan);
         }
         mCrossing->mAnnounced = true;
-        auto text = describeCrossing(plan, details, stats.getHealth().getCurrent());
-        if (mCrossing->mRevised)
+        const auto& plan = mCrossing->mPlan;
+        if (!details && plan.mDive.mUnderwater > 0.f)
         {
-            const auto l10n = env.getL10nManager()->getContext("Interface");
-            text = l10n->formatMessage("CrossingProtectionShort", {}) + " " + text;
+            const auto& dive = plan.mDive;
+            const auto& breathing = plan.mEffects.mWaterBreathing;
+            Log(Debug::Info) << "[a11y] autowalk dive estimate toDive=" << dive.mToDive
+                             << " underwater=" << dive.mUnderwater << " surface=" << dive.mSurface
+                             << " breath=" << dive.mBreath
+                             << " breathing=" << (breathing.active() ? breathing.mSeconds : 0.f)
+                             << " coverage=" << dive.mCoverage << " damage=" << dive.mDamage
+                             << " roundTripDamage=" << dive.mRoundTripDamage << " shortOfAir=" << dive.shortOfAir();
         }
-        if (!env.getMechanicsManager()->getActorsFighting(player).empty())
-        {
-            const auto l10n = env.getL10nManager()->getContext("Interface");
-            const int health = static_cast<int>(std::ceil(stats.getHealth().getCurrent()));
-            text = l10n->formatMessage("CrossingInCombat", { "health" }, { health }) + " " + text;
-        }
+        const auto text = describeCrossing(*mCrossing, details);
         Log(Debug::Info) << (details ? "[a11y] autowalk crossing details " : "[a11y] autowalk crossing offered ")
                          << text;
         MWGui::A11y::say(mTargetName + ". " + text, true);
@@ -3685,10 +3764,30 @@ namespace MWAccessibility
             mBlockage.mType = WalkBlockage::Type::TargetChanged;
         else
         {
-            if (before->mPlan.mResume)
+            if (before->mAtTakeoff)
+            {
+                auto plan = before->mPlan;
+                bool revised = false;
+                mBlockage.mType = reassessTakeoff(player, plan, revised);
+                if (mBlockage.mType == WalkBlockage::Type::None)
+                {
+                    offerCrossing(std::move(plan));
+                    mCrossing->mAtTakeoff = true;
+                }
+            }
+            // A one-way descent can now be a swim. Recheck the remaining
+            // channel to its agreed endpoint, never launch a new descent.
+            else if (before->mPlan.mResume)
             {
                 if (auto remaining = remainingWaterCrossing(player, before->mPlan))
                     offerCrossing(std::move(*remaining));
+            }
+            else if (before->mPlan.mOneWay)
+            {
+                if (auto plan = directCrossing(player, before->mPlan.mGoal))
+                    offerCrossing(std::move(*plan));
+                else
+                    mBlockage.mType = WalkBlockage::Type::NoCrossing;
             }
             else
                 alternate = rebuildPath(true, &before->mPlan) && !mCrossing && mPathFinder.isPathConstructed();
@@ -3715,16 +3814,24 @@ namespace MWAccessibility
                              << " currentDamage=" << (mCrossing ? mCrossing->mPlan.mDamage : 0.f)
                              << " previousSeconds=" << original.mSeconds
                              << " currentSeconds=" << (mCrossing ? mCrossing->mPlan.mSeconds : 0.f);
-            // A short spell can expire while the warning is read. Give
-            // the new estimate its own prompt and require a fresh decision.
-            if (mCrossing && before->mPlan.mEffects.mSlowFall.active() && !mCrossing->mPlan.mEffects.mSlowFall.active())
+            if (mCrossing
+                && (failure == Reason::RiskChanged || failure == Reason::EffectChanged
+                    || failure == Reason::TerrainChanged))
             {
+                mCrossing->mRevised = true;
                 repeatCrossing();
                 return;
             }
             MWGui::A11y::say(std::string("#{Interface:") + reason + "}", true);
             cancel();
             return;
+        }
+        if (!original.mWalkAround && mCrossing->mPlan.mWalkAround)
+        {
+            // Announce a newly available walk once. Escape keeps the player
+            // here. Another confirmation takes exactly the same crossing.
+            Log(Debug::Info) << "[a11y] autowalk crossing alternative walk available";
+            return repeatCrossing();
         }
         mCrossing->mConfirmed = true;
         mCrossing->mCommitted = mCrossing->mPlan.mResume;
@@ -3737,7 +3844,13 @@ namespace MWAccessibility
                          << " waterDescent=" << (plan.mDescentAim && plan.mWater > 0.f)
                          << " bankStep=" << plan.mBankStep << " diveTurns=" << plan.mDiveTurns
                          << " approach=" << remainingWalkDistance(plan.mStart, plan.mApproach)
-                         << " resume=" << plan.mResume;
+                         << " resume=" << plan.mResume << " oneWay=" << plan.mOneWay << " health=" << plan.mHealth
+                         << " unknownRate=" << plan.mUnknownRate
+                         << " stopDamagePerSecond=" << plan.mStopDamagePerSecond.value_or(0.f)
+                         << " combat=" << plan.mInCombat << " exhausted=" << plan.mLowFatigue
+                         << " shortOfAir=" << plan.mDive.shortOfAir() << " drowning=" << plan.mDive.mDamage
+                         << " returnDrowning=" << plan.mDive.mRoundTripDamage << " risk=" << plan.riskName()
+                         << " cumulative=" << plan.mDamage + plan.mFurther.mDamage << " walkSeconds=" << mWalkClock;
         if (plan.mDescentAim)
         {
             const auto& lip = plan.mLip;
@@ -3785,30 +3898,62 @@ namespace MWAccessibility
         {
             if (state.mAnnounced)
                 return;
-            if (plan.mResume)
+            // A replan can find a field during a normal stride. The last
+            // input can still be in flight, including after a hit or while
+            // surfacing. Freeze before taking the snapshot the player hears.
+            auto* time = world.getTimeManager();
+            time->pause(sCrossingPauseTag);
+            if (!time->isPaused())
+                return;
+            const float drift = (plan.mStart - pos).length();
+            if (plan.mCell != player.getCell() || drift > world.getHalfExtents(player).x())
             {
-                // A swimmer can surface while the last command is still
-                // in flight. Freeze before taking the snapshot the player
-                // will hear. Never relax the check at confirmation.
-                auto* time = world.getTimeManager();
-                time->pause(sCrossingPauseTag);
-                if (!time->isPaused())
-                    return;
-                if (!plan.atStart(player.getCell(), pos))
+                Log(Debug::Info) << "[a11y] autowalk crossing changed reason=CrossingPositionChanged settling=1";
+                MWGui::A11y::say("#{Interface:CrossingPositionChanged}", true);
+                return cancel();
+            }
+            const bool movedBeforePause = !plan.atStart(player.getCell(), pos);
+            if (state.mAtTakeoff && movedBeforePause)
+            {
+                // Stay with the checked launch at the edge, including
+                // when the risk changed on the last walking frame.
+                bool revised = false;
+                mBlockage.mType = reassessTakeoff(player, plan, revised);
+                if (mBlockage.mType != WalkBlockage::Type::None)
                 {
-                    const auto rest = remainingWaterCrossing(player, plan);
-                    if (!rest || plan.mCell != player.getCell()
-                        || (plan.mStart - pos).length() > world.getHalfExtents(player).x())
-                    {
-                        Log(Debug::Info)
-                            << "[a11y] autowalk crossing changed reason=CrossingPositionChanged settling=1";
-                        MWGui::A11y::say("#{Interface:CrossingPositionChanged}", true);
-                        return cancel();
-                    }
-                    Log(Debug::Info) << "[a11y] autowalk checked swim before announcement drift="
-                                     << (plan.mStart - pos).length();
-                    plan = *rest;
+                    MWGui::A11y::say(routeFailure(mTargetName), true);
+                    return cancel();
                 }
+            }
+            else if (state.mReplanApproach || (!plan.mResume && movedBeforePause))
+            {
+                Log(Debug::Info) << "[a11y] autowalk rechecking before announcement drift=" << drift
+                                 << " replan=" << state.mReplanApproach;
+                const auto before = dismissCrossing();
+                const auto name = mTargetName;
+                if (!(before->mPlan.mOneWay ? requestCrossing() : rebuildPath(true)))
+                {
+                    MWGui::A11y::say(routeFailure(name), true);
+                    return cancel();
+                }
+                if (!mCrossing)
+                {
+                    MWGui::A11y::say("#{Interface:CrossingAlternateRoute}", true);
+                    return cancel();
+                }
+                mCrossing->mRevised = before->mReplanApproach || before->mRevised;
+            }
+            else if (movedBeforePause)
+            {
+                const auto rest = remainingWaterCrossing(player, plan);
+                if (!rest)
+                {
+                    Log(Debug::Info) << "[a11y] autowalk crossing changed reason=CrossingChannelChanged settling=1";
+                    MWGui::A11y::say("#{Interface:CrossingChannelChanged}", true);
+                    return cancel();
+                }
+                Log(Debug::Info) << "[a11y] autowalk checked swim before announcement drift=" << drift;
+                plan = *rest;
             }
             repeatCrossing();
             return;
@@ -3831,10 +3976,6 @@ namespace MWAccessibility
             return stop("target", Reason::TargetChanged);
         if (std::hypot(moved.x(), moved.y()) > allowance || (!state.mCommitted && std::abs(moved.z()) > allowance))
             return stop("position", Reason::PositionChanged);
-        if (!state.mCommitted && stats.getHealth().getCurrent() <= plan.mDamage + plan.mFurther.mDamage)
-            return stop("health", plan.mDrop > 0.f ? Reason::LethalDrop : Reason::UnsafeTerrain);
-        if (!state.mCommitted && stats.getFatigue().getCurrent() <= 5.f)
-            return stop("approach", Reason::Fatigue);
         mLastPos = pos;
         const bool swimming = world.isSwimming(player);
         const bool flying = world.isFlying(player);
@@ -3846,19 +3987,26 @@ namespace MWAccessibility
             return;
         }
         const auto effects = crossingEffects(player);
-        // A short spell was assessed as an unprotected descent. After
-        // landing even a longer spell can expire without affecting the swim.
-        // The last tick can report zero time before the magnitude clears.
-        auto& slow = plan.mEffects.mSlowFall;
-        const auto& current = effects.mSlowFall;
-        if (plan.mDescentSeconds > 0.f && slow.active() && std::isfinite(slow.mSeconds)
-            && (plan.mDrop == 0.f
-                || (!slow.covers(plan.mDescentSeconds) && state.mElapsed + std::max(dt, 0.1f) >= slow.mSeconds))
-            && (!current.active() || (current.mMagnitude == slow.mMagnitude && current.mSeconds <= 0.f)))
-            slow = current;
         const auto complete = [&] {
-            Log(Debug::Info) << "[a11y] autowalk crossing completed at " << pos.x() << "," << pos.y() << "," << pos.z();
+            Log(Debug::Info) << "[a11y] autowalk crossing completed at " << pos.x() << "," << pos.y() << "," << pos.z()
+                             << " acceptedLoss=" << state.mDamageTaken << " health=" << stats.getHealth().getCurrent()
+                             << " walkSeconds=" << mWalkClock;
             world.rotateObject(player, { 0, 0, player.getRefData().getPosition().rot[2] }, MWBase::RotationFlag_none);
+            // A later hazard must not rewind the player across this
+            // completed drop, field or channel to the previous bank.
+            if (ground && !swimming)
+            {
+                mSafeTrail.clear();
+                mSafeTrail.emplace_back(mWalkClock, pos);
+            }
+            if (plan.mOneWay)
+            {
+                MWGui::A11y::say(!plan.mStopDamagePerSecond ? "#{Interface:CrossingOneWayDone}"
+                        : plan.mGap > 0.f                   ? "#{Interface:CrossingGapStop}"
+                                                            : "#{Interface:CrossingHazardStop}",
+                    true);
+                return cancel();
+            }
             if (plan.mDepth > 0.f)
                 return arrive();
             resetLeg();
@@ -3868,35 +4016,33 @@ namespace MWAccessibility
                 cancel();
             }
         };
-        // Before entry compare the effects themselves. Only a fresh estimate
-        // from the lip can tell us whether the remaining time is sufficient.
-        const bool sameEffects = state.mCommitted
-            ? plan.mEffects.matches(effects, plan.mSeconds, state.mElapsed, plan.mDescentSeconds)
-            : plan.mEffects.matches(effects, 0.f);
-        const auto revise = [&] {
-            Log(Debug::Info) << "[a11y] autowalk crossing changed reason=CrossingProtectionShort";
-            // Rebuild the offer from here, just as confirmation will. The
-            // consumed approach no longer describes the last step to the lip.
-            const auto previous = dismissCrossing();
-            const bool found = rebuildPath(true, &previous->mPlan);
-            if (mCrossing)
-            {
-                mCrossing->mRevised = true;
-                return;
-            }
-            if (found && mPathFinder.isPathConstructed())
-                MWGui::A11y::say("#{Interface:CrossingAlternateRoute}", true);
-            else
-                MWGui::A11y::say(routeFailure(mTargetName), true);
-            cancel();
-        };
-        if (!sameEffects && !state.mCommitted && plan.mEffects.hasTimedEffect()
-            && plan.mEffects.lostProtection(effects, plan.mSeconds, plan.mDescentSeconds, 0.f, 0.f))
-            return revise();
-        if (state.mSettling || !sameEffects)
+        // Countdown and expiry do not change the route. Reassess Slowfall
+        // at the lip and Water Breathing at the actual dive turn. Only a
+        // change in movement mode can invalidate the checked geometry.
+        const bool lostFlight = plan.mEffects.mLevitate.active() && !flying;
+        const bool waterChanged = plan.mEffects.mWaterWalking.active() != effects.mWaterWalking.active();
+        if (flying && !plan.mEffects.mLevitate.active())
+            return stop("new-flight", Reason::EffectChanged);
+        if (waterChanged && effects.mWaterWalking.active() && plan.mDepth > 0.f)
+            return stop("water-walking", Reason::CannotDive);
+        if (lostFlight && !plan.mSurfacePath.empty())
         {
-            if (!state.mCommitted || plan.mWater <= 0.f || flying || (plan.mDrop > 0.f && !swimming && !ground))
-                return stop("effect", Reason::EffectChanged);
+            plan.endFlight();
+            state.mBest = std::numeric_limits<float>::max();
+            state.mStall = 0.f;
+            Log(Debug::Info) << "[a11y] autowalk flight ended committed=" << state.mCommitted;
+            // Do not turn a fall into a jump. The checked landing is
+            // still the end of the descent, including over deep water.
+            if (state.mCommitted)
+                plan.mSill = 0.f;
+        }
+        // On land we still have the ordinary check at takeoff. In the
+        // air continue towards the surveyed landing, then check the
+        // remaining channel from the swimmer's actual position.
+        const bool changingChannel = state.mCommitted && plan.mWater > 0.f && !state.mDiving
+            && (plan.mDrop <= 0.f || swimming || (ground && world.isWalkingOnWater(player)));
+        if (state.mSettling || (changingChannel && (lostFlight || waterChanged)))
+        {
             if (!state.mSettling)
             {
                 // A spell may put the actor on the surface or remove that
@@ -3923,19 +4069,28 @@ namespace MWAccessibility
                 Log(Debug::Info) << "[a11y] autowalk walkable exit after effect change";
                 return complete();
             }
-            if (const auto rest = remainingWaterCrossing(player, plan))
+            if (auto rest = remainingWaterCrossing(player, plan))
             {
-                offerCrossing(*rest);
+                updateCrossingRisk(player, *rest);
+                const bool expected = (!lostFlight || !plan.mEffects.mLevitate.covers(plan.mSeconds))
+                    && (!waterChanged
+                        || (plan.mEffects.mWaterWalking.active()
+                            && !plan.mEffects.mWaterWalking.covers(plan.mSeconds)));
+                if (expected && !rest->riskIncreased(plan))
+                {
+                    Log(Debug::Info) << "[a11y] autowalk continuing checked swim after expected expiry";
+                    plan = std::move(*rest);
+                    state.mSettling = false;
+                    state.mBest = std::numeric_limits<float>::max();
+                    state.mElapsed = state.mStall = 0.f;
+                    return;
+                }
+                offerCrossing(std::move(*rest));
+                mCrossing->mRevised = true;
                 return;
             }
             return stop("remaining-channel", Reason::ChannelChanged);
         }
-        if (swimming && stats.getFatigue().getCurrent() <= 5.f)
-            return stop("swim", Reason::Fatigue);
-        if (swimming && !effects.mWaterBreathing.active() && world.isSubmerged(player)
-            && stats.getTimeToStartDrowning() <= 2.f)
-            return stop("swim", Reason::Breath);
-
         // This driver only follows the checked points. There is no generic
         // recovery, shortcut, door activation or automatic jump here.
         while (true)
@@ -3945,7 +4100,8 @@ namespace MWAccessibility
             {
                 if (!state.mCommitted)
                 {
-                    const bool timed = plan.mEffects.hasTimedEffect() && plan.mTerrain.empty();
+                    const bool launch = plan.mGap > 0.f
+                        || (plan.mDrop > 0.f && (plan.mWater <= 0.f || plan.mEffects.hasTimedEffect()));
                     const bool align = (plan.mSill > 0.f || plan.mDescentAim) && !flying;
                     if (align)
                     {
@@ -3954,7 +4110,8 @@ namespace MWAccessibility
                     }
                     // Drain queued approach input before a forecast or a
                     // revised offer. Both need a stable takeoff position.
-                    if ((align || timed) && !state.settled(moved, dt))
+                    const bool approachingField = plan.crossesField() && !plan.atStart(player.getCell(), pos);
+                    if ((align || launch || approachingField) && !state.settled(moved, dt))
                     {
                         if (state.mRestTime > 2.f)
                             return stop("takeoff-drift", Reason::TakeoffChanged);
@@ -3963,17 +4120,28 @@ namespace MWAccessibility
                     if (!ground && !flying)
                         return stop("footing", Reason::NoFooting);
                     bool revised = false;
-                    if (timed)
+                    const auto reason = reassessTakeoff(player, plan, revised);
+                    if (reason == Reason::TerrainChanged && plan.crossesField())
                     {
-                        const auto reason = reassessTakeoff(player, plan, revised);
-                        if (reason != Reason::None)
-                            return stop("protection", reason);
-                        state.mElapsed = 0.f;
+                        // A script may have changed the field or the way
+                        // off it. Check the full path again before offering it.
+                        Log(Debug::Info) << "[a11y] autowalk crossing changed reason=" << walkFailureKey(reason);
+                        state.replanFrom(player.getCell(), pos);
+                        return;
                     }
-                    if (const auto reason = checkCrossingStart(player, plan); reason != Reason::None)
+                    if (reason != Reason::None)
                         return stop("before-commit", reason);
                     if (revised)
-                        return revise();
+                    {
+                        // Keep this exact launch. A new search from the
+                        // very edge may no longer find the original approach.
+                        Log(Debug::Info) << "[a11y] autowalk crossing changed reason=CrossingRiskRevised";
+                        state.mConfirmed = state.mAnnounced = false;
+                        state.mRevised = state.mAtTakeoff = true;
+                        plan.mCell = player.getCell();
+                        return;
+                    }
+                    state.mElapsed = 0.f;
                     state.mCommitted = true;
                     state.mDetouredAt = std::numeric_limits<float>::max();
                     state.mTakeoff = pos;
@@ -3995,8 +4163,34 @@ namespace MWAccessibility
             const float distance = std::hypot(delta.x(), delta.y());
             const bool final = state.mCommitted && points.size() == 1;
             const bool dive = state.mCommitted && points.size() <= plan.divePoints();
+            if (dive && !state.mDiving)
+            {
+                auto now = plan;
+                now.mStart = pos;
+                now.mEffects = effects;
+                if (!updateDiveEstimate(player, now, 0.f))
+                    return stop("dive-speed", Reason::DiveStalled);
+                now.mDamage = 0.f;
+                now.mFurther = {};
+                updateCrossingRisk(player, now);
+                if (now.riskIncreased(plan) && !world.isSubmerged(player))
+                {
+                    if (auto rest = remainingWaterCrossing(player, plan))
+                    {
+                        offerCrossing(std::move(*rest));
+                        mCrossing->mRevised = true;
+                        return;
+                    }
+                    return stop("dive", Reason::ChannelChanged);
+                }
+                state.mDiving = true;
+                Log(Debug::Info) << "[a11y] autowalk diving elapsed=" << state.mElapsed
+                                 << " breath=" << now.mDive.mBreath << " coverage=" << now.mDive.mCoverage
+                                 << " underwater=" << now.mDive.mUnderwater << " return=" << now.mDive.mSurface
+                                 << " walkSeconds=" << mWalkClock;
+            }
             const bool landing = state.mCommitted && plan.mDrop > 0.f && !flying;
-            const bool supported = landing && plan.mWater > 0.f
+            const bool supported = ((landing && plan.mWater > 0.f) || (final && plan.endsInWater()))
                 ? swimming || world.isWalkingOnWater(player)
                 : !final || (ground && !swimming && std::abs(delta.z()) < MWPhysics::sStepSizeDown);
             // The top of a sill or rim can slope across the player's
@@ -4056,10 +4250,9 @@ namespace MWAccessibility
             // the next leg once if progress pauses, before the stall timeout.
             const bool checkTurn = state.mStall < 0.3f && state.mStall + dt >= 0.3f;
             // Correct a caught foot only on the dry approach. Keep the
-            // takeoff and the final run-up intact. Never change a timed risk.
+            // takeoff and the final run-up intact. Recheck spell time there.
             if (checkTurn && !reached && !state.mCommitted && ground && !swimming && !flying && points.size() > 1
-                && !effects.mWaterWalking.active() && !effects.mWaterBreathing.active() && !effects.mSlowFall.active()
-                && !effects.mJump.active())
+                && !effects.mWaterWalking.active())
             {
                 const auto surface = walkSurface(world, player);
                 // One correction per obstruction. A second low step may
@@ -4094,12 +4287,38 @@ namespace MWAccessibility
                 // after physics first reports ground contact.
                 if (landing && !std::exchange(state.mLanded, true))
                     return;
-                if (landing)
+                if (landing || (state.mCommitted && flying && points.size() == plan.mSurfacePath.size()))
                     plan.mDrop = 0.f;
                 points.pop_front();
                 state.mBest = std::numeric_limits<float>::max();
                 state.mStall = 0.f;
                 continue;
+            }
+            if ((checkTurn || settledTurn) && dive && final && mHasPtrTarget && swimming && world.isSubmerged(player))
+            {
+                const auto query = Scanner::activationQuery(mTarget);
+                const auto surface = walkSurface(world, player);
+                const float radius = std::max(surface.mHalf.x(), surface.mHalf.y());
+                unsigned checked = 0;
+                const auto clear = [&](const osg::Vec3f& from, const osg::Vec3f& to) {
+                    ++checked;
+                    return surface.mDeepWater(to) && surface.mPhysics.isActorPathClear(player, from, to);
+                };
+                if (adjustDiveFinish(state, pos, radius, clear,
+                        [&](const auto& point) { return query.at(point) == Scanner::ActivationReach::Clear; }))
+                {
+                    const auto stroke = points.front() - pos;
+                    Log(Debug::Info) << "[a11y] autowalk adjusted final dive stroke from=" << delta.length()
+                                     << " to=" << remainingWalkDistance(pos, points) << " checked=" << checked
+                                     << " points=" << points.size() << " aim=" << stroke.x() << "," << stroke.y() << ","
+                                     << stroke.z();
+                    state.mStall = 0.f;
+                    state.mBest = std::numeric_limits<float>::max();
+                    continue;
+                }
+                Log(Debug::Info) << "[a11y] autowalk final dive obstructed horizontal=" << distance
+                                 << " vertical=" << delta.z() << " radius=" << radius << " checked=" << checked
+                                 << " clear=" << surface.mPhysics.isActorPathClear(player, pos, points.front());
             }
             // The approved hazard has not started yet. If a sidestep
             // could not free a caught foot, try a checked dry detour.
@@ -4143,22 +4362,18 @@ namespace MWAccessibility
                     continue;
                 }
             }
-            const bool shoal
-                = ground && !swimming && state.mLeftBank && plan.mDepth > 0.f && points.size() > plan.divePoints() + 1;
-            if ((checkTurn || (settledTurn && shoal)) && state.mCommitted && (swimming || shoal) && !dive && !flying
-                && !landing)
+            const bool shoal = ground && !swimming && plan.mDepth > 0.f && points.size() > plan.divePoints() + 1
+                && (state.mLeftBank || (!plan.mBankStep && distance <= world.getHalfExtents(player).x()));
+            if ((checkTurn || settledTurn) && state.mCommitted && (swimming || shoal) && !dive && !flying && !landing)
             {
                 const auto actor = detectBlockingActor(player, pos, std::atan2(delta.x(), delta.y()));
                 auto around = swimDetour(player, state);
                 Log(Debug::Info) << std::dec << "[a11y] autowalk surface obstruction at " << pos.x() << "," << pos.y()
                                  << "," << pos.z() << " actor=" << !actor.isEmpty() << " detour=" << around.size()
-                                 << " wading=" << shoal;
+                                 << " wading=" << shoal << " changeSide=" << (!shoal && around.size() == points.size());
                 if (!around.empty())
                 {
-                    state.mDetouredAt = remainingWalkDistance(pos, points);
-                    points = std::move(around);
-                    state.mStall = 0.f;
-                    state.mBest = std::numeric_limits<float>::max();
+                    state.useSwimDetour(pos, std::move(around), shoal);
                     continue;
                 }
             }
@@ -4249,10 +4464,8 @@ namespace MWAccessibility
             }
             if (state.mCommitted && plan.mGap > 0.f && !state.mLaunched)
             {
-                osg::Vec3f dir(delta.x(), delta.y(), 0.f);
-                dir.normalize();
-                const auto check = playerGap(player, walkSurface(world, player), pos, dir);
-                if (!ground || controls->mSneak || !check || (check->mRunout - points.front()).length() > 20.f)
+                // reassessTakeoff checked the entire runout on this frame.
+                if (!ground || controls->mSneak)
                     return stop("gap", Reason::TakeoffChanged);
                 world.rotateObject(player, { 0, 0, yaw }, MWBase::RotationFlag_none);
                 controls->mJump = true;
@@ -4308,7 +4521,7 @@ namespace MWAccessibility
             const float pitch = flying || dive ? -std::atan2(delta.z(), distance) : swimming ? -0.15f : 0.f;
             world.rotateObject(player, { pitch, 0, yaw }, MWBase::RotationFlag_none);
             controls->mMovement = 1.f;
-            if (!state.mCommitted && ground && !flying && (plan.mDrop > 0.f || plan.mGap > 0.f))
+            if (!state.mCommitted && ground && !flying && (plan.mDrop > 0.f || plan.mGap > 0.f || plan.crossesField()))
             {
                 const float stride = cls.getMaxSpeed(player) * std::max(dt, world.getPhysicsFrameRateDt());
                 const auto half = world.getHalfExtents(player);
@@ -4463,10 +4676,13 @@ namespace MWAccessibility
         // Regain solid ground before resuming the route to a land target.
         // Permission for a gap, a dry descent or a field never includes
         // going into the water. Discard it on an unexpected immersion.
-        const bool inChannel
-            = mCrossing && mCrossing->mCommitted && (mCrossing->mPlan.mWater > 0.f || mCrossing->mPlan.mDepth > 0.f);
-        if (!inChannel && world->isSwimming(player))
+        const bool inChannel = mCrossing && mCrossing->committedToWater();
+        if (!inChannel && mCrossing && world->isSwimming(player))
+        {
+            Log(Debug::Info) << "[a11y] autowalk unexpected water entry committed=" << mCrossing->mCommitted;
             dismissCrossing();
+            mLandRoute = true;
+        }
         if (!inChannel && recoverShore(player, playerPos, dt))
             return;
 
@@ -6162,30 +6378,13 @@ namespace MWAccessibility
             {
                 clearWalkControls(player);
                 const auto& contact = hazard->mPoint;
-                if (hazard->mWater)
+                // Turn in place before judging the intended line.
+                if (yawDelta != yawErr)
                 {
-                    // Turn in place before judging the intended line.
-                    if (yawDelta != yawErr)
-                    {
-                        controls->mYawChange = yawDelta;
-                        return;
-                    }
-                    // A shortcut can cut inside the checked bank. Ask for
-                    // a new walk or a crossing from the actual footing.
-                    // Never replan repeatedly against the same waterline.
-                    if (!mApproachingJump && (!mWaterRecheck || (playerPos - *mWaterRecheck).length() > radius))
-                    {
-                        mWaterRecheck = playerPos;
-                        Log(Debug::Info) << "[a11y] autowalk rechecking before deep water from=" << playerPos.x() << ","
-                                         << playerPos.y() << "," << playerPos.z() << " contact=" << contact.x() << ","
-                                         << contact.y();
-                        if (refreshRoute())
-                            mStablePath = true;
-                        return;
-                    }
-                    mBlockage.mType = WalkBlockage::Type::DeepWater;
+                    controls->mYawChange = yawDelta;
+                    return;
                 }
-                else
+                if (!hazard->mWater)
                 {
                     // Require a supported path around the entire field.
                     // This check can never approve a crossing.
@@ -6208,8 +6407,23 @@ namespace MWAccessibility
                             return;
                         }
                     }
-                    mBlockage.mType = WalkBlockage::Type::UnsafeTerrain;
                 }
+                // A shortcut can cut inside a checked bank, or a damaging
+                // surface can appear after planning. Ask for a walk or a
+                // fresh decision from here. Never retry at the same spot
+                // or replace the run-up of a checked recovery jump.
+                if (!mApproachingJump && (!mHazardRecheck || (playerPos - *mHazardRecheck).length() > radius))
+                {
+                    mHazardRecheck = playerPos;
+                    Log(Debug::Info) << "[a11y] autowalk rechecking before "
+                                     << (hazard->mWater ? "deep water" : "damaging ground") << " from=" << playerPos.x()
+                                     << "," << playerPos.y() << "," << playerPos.z() << " contact=" << contact.x()
+                                     << "," << contact.y();
+                    if (refreshRoute())
+                        mStablePath = true;
+                    return;
+                }
+                mBlockage.mType = hazard->mWater ? WalkBlockage::Type::DeepWater : WalkBlockage::Type::UnsafeTerrain;
                 mUnreachable = true;
                 Log(Debug::Info) << std::dec
                                  << "[a11y] autowalk route failed reason=" << walkFailureKey(mBlockage.mType)

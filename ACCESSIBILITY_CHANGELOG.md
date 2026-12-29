@@ -4,6 +4,52 @@ A running log of screen-reader accessibility features added to this OpenMW fork.
 Newest changes are listed first. (OpenMW's own engine changelog lives in
 `CHANGELOG.md`.)
 
+## 2026-12-29 — Choosing a dangerous crossing
+
+- Auto-walk now pauses for your decision even when it expects a fall,
+  several drops, damaging ground or drowning to kill you. **Home** gives
+  details. **Shift + Enter** accepts one crossing. **Escape** cancels.
+- If Water Walking ends during a one-way drop, auto-walk still stops
+  in the water. If you have to confirm the swim again, the warning
+  tells you where you'll stop.
+- If a moving hazard covers more of your path, auto-walk checks the
+  distance again before you step onto it. You can cancel or accept
+  the higher damage estimate even when the exit is still clear.
+- If a walking route opens while you listen, you can still choose the
+  original crossing if the way is clear.
+- If damaging ground appears during a walk, auto-walk checks for a
+  way around it and can pause before you step onto it. When two
+  hazards meet with no room to stop between them, you hear both
+  names. You can decide again if a script replaces a hazard or moves
+  it over your exit on the way there. If the damage rate is unknown,
+  you hear a warning about it.
+  If you're already on damaging ground, you hear that damage can resume
+  when you confirm or cancel. Listening to the warning no longer costs health.
+- For a dive, including the submerged Broken Broadsword, you can hear
+  how much Water Breathing should remain when you dive, how much breath
+  you have after that and how long it may take to get back. If you
+  choose another target underwater, the estimate includes the ascent
+  from your starting depth. You must surface yourself.
+- Auto-walk can steer around a swimmer on the last stretch before
+  a dive. If the first turn is blocked, it can try the other side
+  once and turn back toward the dive point when there's room.
+  If you get pushed off course underwater, it can check for
+  a shorter stroke that puts the target within reach. If your foot
+  catches while wading between two swims, auto-walk can check for
+  room to step back and go around the obstacle.
+- **Alt + Shift + Enter** requests a nearby drop, jump across a gap
+  or walk over damaging ground toward your target. You can ask even
+  if you can walk around it or can't continue from the landing.
+  Auto-walk warns you if you could land in water or on ground that
+  can keep hurting you. If the landing becomes dangerous on the
+  way to the edge, you can decide again before you jump.
+- Auto-walk checks whether Slowfall or Jump should still protect you
+  at landing. It now accounts for how fast you fall on a straight drop.
+  If a delay leaves you at greater risk on a later drop, you can
+  decide again before the first one. The game applies damage normally.
+  You can take over with a movement key. Accidental falls and unexpected
+  swims still have their usual safeguards.
+
 ## 2026-12-28 — Walking into speaking range
 
 - Auto-walk now takes the last step toward a person when the route ends

@@ -52,6 +52,8 @@ namespace MWAccessibility
                 return "AutoWalkDescentSearchLimit";
             case WalkBlockage::Type::NoConnection:
                 return "AutoWalkNoConnection";
+            case WalkBlockage::Type::NoCrossing:
+                return "AutoWalkNoCrossing";
             case WalkBlockage::Type::NoClearance:
                 return "AutoWalkNoClearance";
             case WalkBlockage::Type::NoSupport:
@@ -64,14 +66,6 @@ namespace MWAccessibility
                 return "AutoWalkNoFooting";
             case WalkBlockage::Type::TooFar:
                 return "AutoWalkTooFar";
-            case WalkBlockage::Type::ApproachHit:
-                return "AutoWalkApproachHit";
-            case WalkBlockage::Type::Fatigue:
-                return "AutoWalkFatigue";
-            case WalkBlockage::Type::Breath:
-                return "AutoWalkBreath";
-            case WalkBlockage::Type::Flight:
-                return "AutoWalkFlight";
             case WalkBlockage::Type::DeepWater:
                 return "AutoWalkDeepWater";
             case WalkBlockage::Type::UnsafeTerrain:
@@ -120,8 +114,6 @@ namespace MWAccessibility
                 return "AutoWalkObstacle";
             case WalkBlockage::Type::Hazard:
                 return "AutoWalkHazard";
-            case WalkBlockage::Type::LethalDrop:
-                return "CrossingLethalDrop";
             case WalkBlockage::Type::CannotDive:
                 return "CrossingCannotDive";
             case WalkBlockage::Type::Shore:

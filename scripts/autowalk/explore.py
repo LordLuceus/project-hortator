@@ -621,6 +621,29 @@ def map_pause_duration(log):
     return total / 1000 if start is None else None
 
 
+def confirmed_damage(events):
+    """Compare health loss to the known cost of the confirmed crossings."""
+    total = pending_dive = 0.0
+    for event, line in events:
+        if event == "diving":
+            # Use only the last approval before the downward stroke. A
+            # waterline warning supersedes the estimate from the bank.
+            total += pending_dive
+            pending_dive = 0.0
+            continue
+        fields = dict(re.findall(r"\b(\w+)=([0-9.e+-]+)\b", line))
+        # Old logs can lack estimates. Scripted rates and the time spent
+        # on a hazardous landing can also be unknown.
+        if ("damage" not in fields or fields.get("unknownRate") == "1"
+                or float(fields.get("stopDamagePerSecond", 0)) > 0):
+            return None
+        total += float(fields["damage"])
+        # An onward dive needs its own approval. The manual return takes
+        # place after arrival, outside the recorded walk.
+        pending_dive = float(fields.get("drowning", 0)) if float(fields.get("dive", 0)) > 0 else 0
+    return round(total, 3)
+
+
 def evidence(profile, result, case=None):
     status, elapsed, code = result
     log = profile / "openmw.log"
@@ -729,7 +752,8 @@ def evidence(profile, result, case=None):
     ground_costs = [int(n) for line in ground for n in re.findall(r"\bms=(\d+)\b", line)]
     costs = [int(n) for line in details for n in re.findall(r"\bms=(\d+)\b", line)] + ground_costs
     connected = [line for line in ground if re.search(r"\bconnected=1\b", line)]
-    confirmations = re.findall(r"autowalk crossing confirmed(.*)", log)
+    events = re.findall(r"autowalk (crossing confirmed|diving)\b(.*)", log)
+    confirmations = [line for event, line in events if event == "crossing confirmed"]
     # Do not count checked candidates as committed crossings. A player
     # can cancel a proposal or the map can change during confirmation.
     def total(lines, key):
@@ -751,10 +775,7 @@ def evidence(profile, result, case=None):
     if rows and "loading" in rows[0]:
         map_seconds = round(sum(float(b["seconds"]) - float(a["seconds"]) for a, b in zip(rows, rows[1:])
                                 if a["loading"] == "1"), 3)
-    estimates = [float(n) for line in confirmations for n in re.findall(r"\bdamage=([0-9.e+-]+)", line)]
-    # Only compare to a complete record. An old build may log confirmation
-    # without any numeric estimate. Damage may include unrelated sources.
-    predicted = round(sum(estimates), 3) if len(estimates) == len(confirmations) else None
+    risks = [risk for line in confirmations for risk in re.findall(r"\brisk=([\w-]+)", line)]
     # Attacks during placement can leave two otherwise identical starts
     # with different health. Preserve them separately from later hits.
     earlier, ready, later = log.partition("Collision safety ready")
@@ -764,7 +785,8 @@ def evidence(profile, result, case=None):
                 prompt_change=None if advancing else prompt_change(rows),
                 first_health=hp[0] if hp else None,
                 pre_monitor_hits=earlier.count("Collision combat hit") if ready else 0,
-                confirmed_risk=predicted, spells_during_loss=[dict(spell=s, caster=c) for s, c in spells],
+                confirmed_risk=confirmed_damage(events), accepted_risks=risks,
+                spells_during_loss=[dict(spell=s, caster=c) for s, c in spells],
                 first_command=first_command, max_search_ms=max(costs, default=None),
                 total_search_ms=sum(costs) if costs else None,
                 refreshes=sum("result=refresh " in line for line in details),

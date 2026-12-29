@@ -1809,7 +1809,8 @@ namespace MWAccessibility
             // next leg and the walk would appear to refuse to stop.
             mFollowingRoad = false;
             mActiveRoadRoute.reset();
-            speak("Auto-walk cancelled.");
+            Log(Debug::Info) << "[a11y] autowalk interrupted by movement";
+            MWGui::A11y::say("#{Interface:CrossingCancelled}", true);
             mAutoWalker.cancel();
         }
 
@@ -1871,8 +1872,9 @@ namespace MWAccessibility
                 return true;
             case SDL_SCANCODE_RETURN:
             case SDL_SCANCODE_KP_ENTER:
-                // Enter faces the target, Shift+Enter walks to it, Ctrl+Enter
-                // toggles the audio beacon, Ctrl+Shift+Enter teleports to it
+                // Enter faces the target, Shift+Enter walks to it and
+                // Alt+Shift+Enter requests one crossing in that direction.
+                // Ctrl+Enter toggles the beacon, Ctrl+Shift+Enter teleports
                 // (the escape hatch -- warns first, see teleportToTarget).
                 // Check the two-modifier combo FIRST so it isn't shadowed by
                 // the single-modifier cases.
@@ -1887,7 +1889,7 @@ namespace MWAccessibility
                 else if (shift)
                 {
                     if (!isRepeat)
-                        walkToTarget();
+                        walkToTarget(alt);
                 }
                 else
                     focusCamera();
@@ -3439,7 +3441,7 @@ namespace MWAccessibility
         return mAutoWalker.targets(currentTarget());
     }
 
-    void Scanner::walkToTarget()
+    void Scanner::walkToTarget(bool direct)
     {
         // An ordinary walk replaces the road controller's ownership too, or
         // finishing the new walk would resume the obsolete road route.
@@ -3461,7 +3463,7 @@ namespace MWAccessibility
                 speak("No target selected.");
                 return;
             }
-            if (wp->mRoadRoute)
+            if (wp->mRoadRoute && !direct)
             {
                 startFollowingRoad(wp->mRoadRoute);
                 return;
@@ -3475,7 +3477,7 @@ namespace MWAccessibility
                 speak(wp->mName + " is in " + where + "; cannot walk there from here.");
                 return;
             }
-            if (mAutoWalker.start(wp->mPosition, wp->mName, wp->mKind))
+            if (mAutoWalker.start(wp->mPosition, wp->mName, wp->mKind, direct))
             {
                 if (mAutoWalker.awaitingCrossing() || mAutoWalker.loadingRoute() || mAutoWalker.longDetour())
                     return;
@@ -3495,7 +3497,7 @@ namespace MWAccessibility
             speak("No target selected.");
             return;
         }
-        if (mAutoWalker.start(target))
+        if (mAutoWalker.start(target, direct))
         {
             if (mAutoWalker.arrived() || mAutoWalker.awaitingCrossing() || mAutoWalker.loadingRoute()
                 || mAutoWalker.longDetour())
