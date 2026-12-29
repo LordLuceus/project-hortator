@@ -4,6 +4,12 @@ A running log of screen-reader accessibility features added to this OpenMW fork.
 Newest changes are listed first. (OpenMW's own engine changelog lives in
 `CHANGELOG.md`.)
 
+## 2026-12-29 — Spoken version information
+
+- Press **Ctrl + Alt + V** in a menu or during play to hear the Project
+  Hortator beta date and the OpenMW version. You can check both from the
+  main menu before loading a save.
+
 ## 2026-12-29 — OpenMW 0.52.0 final release
 
 - Updated from RC4 to OpenMW 0.52.0 final. This fixes a lighting problem

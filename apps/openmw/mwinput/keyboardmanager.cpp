@@ -4,13 +4,16 @@
 
 #include <MyGUI_InputManager.h>
 
+#include <components/l10n/manager.hpp>
 #include <components/sdlutil/sdlmappings.hpp>
 
 #include "../mwaccessibility/scanner.hpp"
+#include "../mwaccessibility/versioncommand.hpp"
 #include "../mwbase/environment.hpp"
 #include "../mwbase/inputmanager.hpp"
 #include "../mwbase/luamanager.hpp"
 #include "../mwbase/windowmanager.hpp"
+#include "../mwgui/accessibility/speech.hpp"
 
 #include "actions.hpp"
 #include "bindingsmanager.hpp"
@@ -32,7 +35,22 @@ namespace MWInput
 
     void KeyboardManager::keyPressed(const SDL_KeyboardEvent& arg)
     {
-        // Give the accessibility scanner first crack at the key. It only
+        // The version is available even at the main menu, before a game is loaded.
+        const auto versionAction = MWAccessibility::versionKeyAction(
+            arg, SDL_IsTextInputActive(), mBindingsManager->isDetectingBindingState());
+        if (versionAction != MWAccessibility::VersionKeyAction::PassThrough)
+        {
+            if (versionAction == MWAccessibility::VersionKeyAction::Announce)
+            {
+                auto& env = MWBase::Environment::get();
+                env.getInputManager()->setJoystickLastUsed(false);
+                const auto messages = env.getL10nManager()->getContext("Interface");
+                MWGui::A11y::say(MWAccessibility::versionAnnouncement(*messages), true);
+            }
+            return;
+        }
+
+        // Give the accessibility scanner the next chance at the key. It only
         // consumes a small set (PgUp/PgDn, Enter, Home, End, Backspace)
         // and only during gameplay; everything else falls through to
         // normal handling.

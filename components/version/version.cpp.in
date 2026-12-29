@@ -10,6 +10,11 @@ namespace Version
         return "@OPENMW_VERSION@";
     }
 
+    std::string_view getHortatorBuildDate()
+    {
+        return "@HORTATOR_BUILD_DATE@";
+    }
+
     std::string_view getCommitHash()
     {
         return "@OPENMW_VERSION_COMMITHASH@";

@@ -39,6 +39,7 @@ if (GIT_CHECKOUT)
         VERBATIM)
 else (GIT_CHECKOUT)
     configure_resource_file(${VERSION_RESOURCE_FILE_IN} ${OpenMW_BINARY_DIR} ${VERSION_RESOURCE_FILE_RELATIVE})
+    string(TIMESTAMP HORTATOR_BUILD_DATE "%Y-%m-%d")
     configure_file("${OpenMW_SOURCE_DIR}/${VERSION_CPP_FILE}.in" "${OpenMW_BINARY_DIR}/${VERSION_CPP_FILE}")
 endif (GIT_CHECKOUT)
 

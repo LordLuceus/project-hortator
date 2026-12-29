@@ -1074,6 +1074,8 @@ explicitly configure them otherwise. Read the save-compatibility warning under
 
 When something goes wrong, the most useful report includes:
 
+- The **Project Hortator beta date and OpenMW version**. Press
+  **Ctrl + Alt + V** at the main menu or during play to hear both.
 - **What you were doing** and **where** (the cell or area name — press **L**).
 - What you **expected** to hear, and what happened instead.
 - Whether it's **reproducible**, and if so, the exact steps.

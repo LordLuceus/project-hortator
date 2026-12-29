@@ -47,6 +47,7 @@ Two things to know before the tables:
 
 | Key | Action |
 | --- | --- |
+| **Ctrl + Alt + V** | Hear the Project Hortator beta date and OpenMW version. Also works in menus, including the main menu, unless you are typing or assigning a key |
 | **H** | Open / close the accessible HUD (pauses the world) |
 | **Alt + H** | Read your health |
 | **Alt + M** | Read your magicka |

@@ -8,6 +8,7 @@
 namespace Version
 {
     std::string_view getVersion();
+    std::string_view getHortatorBuildDate();
     std::string_view getCommitHash();
     std::string_view getTagHash();
     int getLuaApiRevision();

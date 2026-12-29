@@ -29,4 +29,5 @@ endif ()
 include(${MACROSFILE})
 
 configure_resource_file(${VERSION_RESOURCE_FILE_IN} ${OpenMW_BINARY_DIR} ${VERSION_RESOURCE_FILE_RELATIVE})
+string(TIMESTAMP HORTATOR_BUILD_DATE "%Y-%m-%d")
 configure_file("${VERSION_CPP_FILE_IN}" "${VERSION_CPP_FILE_OUT}")
