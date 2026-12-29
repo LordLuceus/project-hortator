@@ -152,6 +152,8 @@ namespace MWAccessibility
 
             ActivationReach at(const osg::Vec3f& feet) const;
         };
+        /// Select the exact door if visible under the current scanner filters.
+        bool selectBlockingDoor(const MWWorld::Ptr& door);
         static ActivationQuery activationQuery(const MWWorld::Ptr& target);
         /// A proposed standing position lets autowalk evaluate a destination without moving the player.
         static ActivationReach activationReach(

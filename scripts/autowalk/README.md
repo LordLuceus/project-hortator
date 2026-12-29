@@ -36,6 +36,17 @@ a separate directory for settings, saves, logs, Lua storage and navigation data.
 graphical session. On Windows the runner requests a hidden window unless you pass `--visible`.
 Game audio and Hortator speech are off during tests. Leave movement controls alone during visible runs.
 
+## Keyed doors
+
+Run `python scripts/autowalk/doors/run.py --cases bank keyless` with Tamriel Rebuilt.
+The bank tests use the same locked cell with and without a key assigned in the disposable profile.
+For the full suite, run `python scripts/autowalk/doors/run.py --guild "path/to/plugin/folder"`
+with the directory containing `Barristers Guild OE Questline.esp`. Omit `--guild` if already enabled.
+The fixture enables Varadrin and checks dialogue through his locked cell, wrong and missing keys,
+loss of the key on approach, a trap, a script veto and an unlocked passage past matching doors.
+The runner compares the exact blocking reference and English announcements in the log.
+Profiles are under `build-autowalk/keys-*`.
+
 ## Add a route
 
 Copy an example. For `cell` use a name accepted by OpenMW's `--start`, or an exterior

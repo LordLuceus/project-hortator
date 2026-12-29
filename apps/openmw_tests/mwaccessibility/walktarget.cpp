@@ -20,6 +20,27 @@ namespace
 {
     using namespace MWAccessibility;
 
+    TEST(AutoWalkDoor, OnlyAnOrdinaryLockWithItsKeyCanBeOpened)
+    {
+        using Type = WalkBlockage::Type;
+        ESM::CellRef ref{};
+        ref.mIsLocked = true;
+        ref.mLockLevel = 15;
+        EXPECT_EQ(walkDoorBlockage(MWWorld::CellRef(ref), true), Type::Locked);
+        ref.mKey = ESM::RefId::stringRefId("test_key");
+        EXPECT_EQ(walkDoorBlockage(MWWorld::CellRef(ref), false), Type::Locked);
+        EXPECT_EQ(walkDoorBlockage(MWWorld::CellRef(ref), true), Type::None);
+        ref.mTeleport = true;
+        EXPECT_EQ(walkDoorBlockage(MWWorld::CellRef(ref), true), Type::Locked);
+        ref.mTeleport = false;
+        ref.mTrap = ESM::RefId::stringRefId("test_trap");
+        EXPECT_EQ(walkDoorBlockage(MWWorld::CellRef(ref), true), Type::Trapped);
+        ref.mIsLocked = false;
+        EXPECT_EQ(walkDoorBlockage(MWWorld::CellRef(ref), false), Type::Trapped);
+        ref.mTrap = {};
+        EXPECT_EQ(walkDoorBlockage(MWWorld::CellRef(ref), false), Type::None);
+    }
+
     TEST(ActivationSurface, FindsAnOpeningBelowTheCentreFromTheProposedPosition)
     {
         const osg::BoundingBox box(100, 10, 0, 140, 50, 40);

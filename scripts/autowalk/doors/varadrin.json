@@ -1,0 +1,9 @@
+{
+  "cell": "Ebon Tower, Legion: Dungeons",
+  "start": [87.711, 8275.6, 1216],
+  "kind": "talk",
+  "record": "lev_BG_OE_3_Varadrin",
+  "target": [300, 8866, 1220],
+  "tolerance": 32,
+  "timeout": 65
+}

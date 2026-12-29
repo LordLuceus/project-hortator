@@ -76,7 +76,7 @@ namespace MWAccessibility
         return { *world.getRayCasting(), half, [player, swimDepth, depthMargin](const osg::Vec3f& p) {
                     const auto water = waterLevelAt(player, p);
                     return water && p.z() + swimDepth < *water + depthMargin;
-                } };
+                }, {}, player };
     }
 
     // Predict the fall damage \p player would take from a fall of \p fallHeight

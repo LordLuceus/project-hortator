@@ -106,6 +106,7 @@ namespace MWAccessibility
         osg::Vec3f mCentre;
         osg::Vec3f mDirection;
         bool mMapLoading = false;
+        ESM::RefNum mDoor{};
 
         void noteMapProgress(unsigned before, unsigned remaining, bool pending);
     };
@@ -123,6 +124,7 @@ namespace MWAccessibility
         // Only a proposed water crossing supplies support at swimming depth.
         // Ordinary paths, recovery and jumps always require a solid floor.
         std::function<std::optional<float>(const osg::Vec3f&)> mWaterFloor{};
+        MWWorld::Ptr mWalker{};
 
         enum class StepFailure
         {
@@ -169,6 +171,8 @@ namespace MWAccessibility
             float stride = 22.f) const;
     };
 
+    WalkBlockage::Type walkDoorBlockage(const MWWorld::CellRef& ref, bool hasKey);
+    bool hasDoorKey(const MWWorld::Ptr& player, const MWWorld::Ptr& door);
     bool isClosedWalkDoor(const MWWorld::Ptr& door);
 
     bool isWalkPassageTooNarrow(const MWPhysics::RayCastingInterface& physics, const osg::Vec3f& a,

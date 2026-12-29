@@ -500,14 +500,23 @@ roads inside buildings and decorative Daedric paving are not included.
 ## Auto-walk in depth
 
 Auto-walk steers you to your selected target and opens ordinary closed
-doors along the way. It leaves locked and trapped doors alone. On long
-cross-country walks it can warn you about steep drops or deep water up
-ahead. Some hazards are hard to detect, especially on unfamiliar terrain.
+doors along the way. If you have the right key, it uses it when you get
+within reach. It leaves trapped doors for you to handle, even if you
+have the key. On long cross-country walks it can warn you about steep
+drops or deep water up ahead. Some hazards are hard to detect, especially
+on unfamiliar terrain.
 
 Indoors, auto-walk checks for locked or trapped doors and gaps too narrow
 to steer through. It looks for another way through before telling you what
-blocks the route. You can still select a locked door itself, walk up to it,
-and unlock or disarm it before trying your original target again.
+blocks the route. For a blocking door, listen for its name, distance,
+compass direction and height. For a lock, you’ll also hear the lock level
+and whether you have the required key or the lock has no key.
+
+When the door is visible under your scanner filters, auto-walk selects
+that exact door in **Doors** and tells you. Press **Shift + Enter** to
+walk up to it. When a door is your destination, auto-walk leaves it
+closed. You can unlock or disarm it yourself, then select your original
+target again.
 
 Map notes and **Locations** give auto-walk a spot on the map. It looks for
 a walkable approach there, even when the ground is higher or lower than

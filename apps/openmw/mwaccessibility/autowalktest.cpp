@@ -225,7 +225,10 @@ namespace MWAccessibility
         const auto sample = [&]() {
             if (mStage != Stage::CheckingStop && !walker.isActive()
                 && (walker.unreachable() || walker.stoppedForSafety()))
-                Log(Debug::Info) << "[a11y] autowalk test refusal " << walker.routeFailure("Test target");
+            {
+                const auto reason = walker.routeFailure("Test target");
+                Log(Debug::Info) << "[a11y] autowalk test refusal " << reason;
+            }
             const auto& stats = player.getClass().getNpcStats(player);
             const auto* controls = env.getLuaManager()->getActorControls(player);
             mTrace << mElapsed << ',' << pos.x() << ',' << pos.y() << ',' << pos.z() << ',' << walker.isActive() << ','

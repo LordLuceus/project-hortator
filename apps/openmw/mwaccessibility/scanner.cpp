@@ -2177,6 +2177,24 @@ namespace MWAccessibility
         selectCategory(kCycleOrder[cur]);
     }
 
+    bool Scanner::selectBlockingDoor(const MWWorld::Ptr& door)
+    {
+        const auto previous = mCategory;
+        mCategory = Category::Doors;
+        rebuildCurrentList();
+        auto& list = mLists[static_cast<size_t>(mCategory)];
+        const auto it = std::find(list.mObjects.begin(), list.mObjects.end(), door);
+        if (it == list.mObjects.end())
+        {
+            mCategory = previous;
+            return false;
+        }
+        list.mIndex = static_cast<int>(it - list.mObjects.begin());
+        list.mSelectedRef = door.getCellRef().getRefNum();
+        updateProximityCue();
+        return true;
+    }
+
     void Scanner::selectCategory(Category cat)
     {
         mCategory = cat;

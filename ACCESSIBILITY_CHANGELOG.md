@@ -4,6 +4,14 @@ A running log of screen-reader accessibility features added to this OpenMW fork.
 Newest changes are listed first. (OpenMW's own engine changelog lives in
 `CHANGELOG.md`.)
 
+## 2026-12-29 — Keys and locked doors
+
+- Auto-walk uses keys you carry to open ordinary doors along your route.
+  If a lock blocks you, you’ll hear where the door is, which key it needs
+  and whether you have it. The scanner selects that door when your filters
+  allow it, so you can find it among doors with the same name.
+- Trapped doors and doors leading to another area still require manual activation.
+
 ## 2026-12-29 — Spoken version information
 
 - Press **Ctrl + Alt + V** in a menu or during play to hear the Project

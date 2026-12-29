@@ -62,6 +62,7 @@
 #include "../mwworld/datetimemanager.hpp"
 #include "../mwworld/doorstate.hpp"
 #include "../mwworld/esmstore.hpp"
+#include "../mwworld/manualref.hpp"
 #include "../mwworld/player.hpp"
 #include "../mwworld/ptr.hpp"
 #include "../mwworld/refdata.hpp"
@@ -789,8 +790,65 @@ namespace MWAccessibility
     AutoWalker::AutoWalker() = default;
     AutoWalker::~AutoWalker() = default;
 
+    static std::string blockingDoorMessage(const MWWorld::Ptr& door)
+    {
+        auto& env = MWBase::Environment::get();
+        const auto player = env.getWorld()->getPlayerPtr();
+        const auto l10n = env.getL10nManager()->getContext("Interface");
+        const auto& ref = door.getCellRef();
+        const auto bounds = Scanner::activationQuery(door).mBounds;
+        // A door's origin is often a hinge halfway up the frame.
+        auto location = door.getRefData().getPosition().asVec3();
+        if (bounds.valid())
+            location = osg::Vec3f(bounds.center().x(), bounds.center().y(), bounds.zMin());
+        const auto delta = location - player.getRefData().getPosition().asVec3();
+        auto elevation = formatElevation(delta.z());
+        if (elevation.empty())
+            elevation = l10n->formatMessage("AutoWalkSameLevel", {});
+        std::string name(door.getClass().getName(door));
+        if (name.empty())
+            name = l10n->formatMessage("AutoWalkUnnamedDoor", {});
+        auto text = l10n->formatMessage("AutoWalkBlockingDoor", { "name", "distance", "direction", "height" },
+            { L10n::toUnicode(name), L10n::toUnicode(formatDistance(std::hypot(delta.x(), delta.y()))),
+                L10n::toUnicode(compassLabel(std::atan2(delta.x(), delta.y()))), L10n::toUnicode(elevation) });
+        if (!ref.getTrap().empty())
+            text += " " + l10n->formatMessage("AutoWalkTrap", {});
+        if (ref.isLocked())
+            text += " " + l10n->formatMessage("AutoWalkLockLevel", { "level" }, { ref.getLockLevel() });
+        const auto& key = ref.getKey();
+        const bool held = hasDoorKey(player, door);
+        if (key.empty() && ref.isLocked())
+            text += " " + l10n->formatMessage("AutoWalkNoDoorKey", {});
+        else if (!key.empty() && (ref.isLocked() || held))
+        {
+            std::string keyName;
+            if (env.getESMStore()->find(key))
+            {
+                const MWWorld::ManualRef item(*env.getESMStore(), key);
+                keyName = item.getPtr().getClass().getName(item.getPtr());
+            }
+            if (keyName.empty())
+                keyName = key.toString();
+            const auto message = !held ? "AutoWalkNeedKey"
+                : !ref.getTrap().empty() ? "AutoWalkTrapKey"
+                                         : "AutoWalkHaveKey";
+            text += " " + l10n->formatMessage(message, { "key" }, { L10n::toUnicode(keyName) });
+        }
+        if (Scanner::instance().selectBlockingDoor(door))
+            text += " " + l10n->formatMessage("AutoWalkDoorSelected", {});
+        Log(Debug::Info) << "[a11y] autowalk blocking door " << ref.getRefNum().toString() << " " << text;
+        return text;
+    }
+
     std::string AutoWalker::routeFailure(const std::string& name) const
     {
+        if (mBlockage.mDoor.isSet() && (mBlockage.mType == WalkBlockage::Type::Locked
+                || mBlockage.mType == WalkBlockage::Type::Trapped))
+        {
+            const auto door = MWBase::Environment::get().getWorldModel()->getPtr(mBlockage.mDoor);
+            if (!door.isEmpty())
+                return blockingDoorMessage(door);
+        }
         auto reason = name + ". #{Interface:" + walkFailureKey(mBlockage.mType) + "}";
         if (mBlockage.mMapLoading && isIncompleteRoute(mBlockage.mType))
             reason += " #{Interface:AutoWalkMapLoading}";
@@ -1164,66 +1222,32 @@ namespace MWAccessibility
         // it straight back shut.
         if (!mLastOpenedDoor.isEmpty() && mLastOpenedDoorTimer > 0.0f && door == mLastOpenedDoor)
             return DoorProbe::None;
-        const std::string doorName = std::string(door.getClass().getName(door));
-        const auto stop = [&](WalkBlockage::Type reason, const char* named) {
-            logWalkStop(walkFailureKey(reason), playerPos);
-            if (doorName.empty())
-                MWGui::A11y::say(std::string("#{Interface:") + walkFailureKey(reason) + "}");
-            else
-            {
-                const auto l10n = MWBase::Environment::get().getL10nManager()->getContext("Interface");
-                MWGui::A11y::say(l10n->formatMessage(named, { "name" }, { L10n::toUnicode(doorName) }));
-            }
-            return DoorProbe::Blocked;
-        };
-
-        // A closed door is squarely across the path. Decide whether it's safe to
-        // open. A locked or trapped door is never auto-opened; the only question
-        // is whether it should also STOP the walk.
-        //
-        // That depends on whether the door is actually IN OUR WAY, and only the
-        // caller knows. A contact probe (`blockOnUnopenable`) fires solely from a
-        // stall handler, so we are physically wedged and the door in front of us
-        // is the reason -- stopping with an honest reason beats grinding the
-        // recovery wiggle into something that will never give. The approach scan
-        // is the opposite: it sweeps a wide fan several metres ahead precisely so
-        // it can find doors we are not aimed at, which means it also sees doors
-        // we are merely walking PAST. Cancelling the walk for one of those is a
-        // pure false positive -- reported 2026-08-21, where every locked house in
-        // a town stopped the walk. Treat them like teleport doors there: not our
-        // blocker, keep walking. If such a door really is across the route, we
-        // will wedge on it and the contact probe will then say so.
-        //
-        //  - TRAPPED: actuating the door springs its trap on the player, which can
-        //    be lethal. We must never auto-open it -- the player has to disarm or
-        //    knowingly trigger it themselves. Checked FIRST: a trap is the most
-        //    dangerous property and a door can be both trapped and locked. (Note
-        //    the safety property is unchanged by blockOnUnopenable: we do not open
-        //    it either way, we only choose whether to keep walking.)
-        if (!door.getCellRef().getTrap().empty())
-        {
-            if (!blockOnUnopenable)
-                return DoorProbe::None;
-            return stop(WalkBlockage::Type::Trapped, "AutoWalkDoorTrapped");
-        }
-        //  - LOCKED: we can't pick it mid-walk. Say so once and stop, instead of
-        //    spinning recovery sidesteps against a door that will never give.
-        if (door.getCellRef().isLocked())
-        {
-            if (!blockOnUnopenable)
-                return DoorProbe::None;
-            return stop(WalkBlockage::Type::Locked, "AutoWalkDoorLocked");
-        }
-        //  - TELEPORT: leads to another cell. We deliberately do NOT treat this as
-        //    a blocker or auto-open it (opening would teleport the player somewhere
-        //    they didn't choose). Testing (2026-07-12) confirmed a teleport door's
-        //    collision is solid and never opens from a walk, so letting the walk
-        //    continue just wedges into it and defers to the normal stuck handling
-        //    -- no risk of an unwanted teleport. Return None (not our blocker).
-        if (door.getCellRef().getTeleport())
+        const auto& ref = door.getCellRef();
+        if (ref.getTeleport())
             return DoorProbe::None;
 
-        // Safe: closed, idle, in-cell, unlocked, untrapped. Open it via the
+        // A wide approach probe can see a door we are walking past. Only
+        // diagnose an obstruction on contact. Never spring a trap automatically.
+        const auto blockage = walkDoorBlockage(ref, ref.isLocked() && hasDoorKey(player, door));
+        if (blockage != WalkBlockage::Type::None)
+        {
+            if (!blockOnUnopenable)
+                return DoorProbe::None;
+            logWalkStop(walkFailureKey(blockage), playerPos);
+            MWGui::A11y::say(blockingDoorMessage(door));
+            return DoorProbe::Blocked;
+        }
+        if (ref.isLocked() && !Scanner::isWithinActivationReach(door))
+        {
+            if (!blockOnUnopenable)
+                return DoorProbe::None;
+            logWalkStop("AutoWalkDoorOutOfReach", playerPos);
+            MWGui::A11y::say(blockingDoorMessage(door));
+            return DoorProbe::Blocked;
+        }
+        const std::string doorName(door.getClass().getName(door));
+        mCheckingKeyDoor = ref.isLocked();
+        // Closed, idle, in-cell, untrapped, with any required key. Open it via the
         // normal activation path (Lua objectActivated -> Door::activate ->
         // ActionDoor) rather than World::activateDoor directly: that path also
         // plays the open SOUND and runs the proper door semantics (calling
@@ -1236,7 +1260,7 @@ namespace MWAccessibility
         // with things the player actually needs to hear. The unsafe cases above
         // (locked/trapped) always speak, and the caller still announces when it
         // had to recover first -- i.e. when something actually went wrong.
-        if (announce)
+        if (announce && !mCheckingKeyDoor)
             speakQueued((doorName.empty() ? std::string("A door") : doorName) + ". Opening.");
         return DoorProbe::Opened;
     }
@@ -1719,6 +1743,7 @@ namespace MWAccessibility
         mWaypointKind = WaypointKind::Nearby;
         mDoorScanCooldown = 0.0f;
         mLastOpenedDoor = MWWorld::Ptr();
+        mCheckingKeyDoor = false;
         mLastOpenedDoorTimer = 0.0f;
         mTargetName.clear();
         mPathFinder.clearPath();
@@ -5005,7 +5030,18 @@ namespace MWAccessibility
             }
             if (mDoorWait > 0.f)
             {
-                if ((mDoorWait -= dt) <= 0.f && mLandRoute && mRecoveryAttempts == 0 && mBypass.empty()
+                mDoorWait -= dt;
+                if (mDoorWait <= 0.f && std::exchange(mCheckingKeyDoor, false)
+                    && isClosedWalkDoor(mLastOpenedDoor))
+                {
+                    // Activation is asynchronous. A script may leave the panel
+                    // shut even after the engine has used the key.
+                    logWalkStop("AutoWalkDoorStayedClosed", playerPos);
+                    MWGui::A11y::say(blockingDoorMessage(mLastOpenedDoor));
+                    cancel();
+                    return;
+                }
+                if (mDoorWait <= 0.f && mLandRoute && mRecoveryAttempts == 0 && mBypass.empty()
                     && doorStillOpening() && world->isOnGround(player))
                 {
                     mBypass = clearDoorSwing(*world, player, mLastOpenedDoor, playerPos);
@@ -5653,6 +5689,8 @@ namespace MWAccessibility
                 mBestDistToGoal = mBestPathRemaining = std::numeric_limits<float>::max();
                 mRecoveryAttempts = 0;
                 mRecentStalls.clear();
+                if (mCheckingKeyDoor)
+                    mDoorWait = 1.25f;
                 mDoorBackoffTimer = kDoorBackoffDuration;
                 return;
             }

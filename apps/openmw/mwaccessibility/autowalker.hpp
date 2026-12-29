@@ -119,8 +119,8 @@ namespace MWAccessibility
         enum class DoorProbe
         {
             None, // no closed door ahead -- caller continues its normal escalation
-            Opened, // opened a safe, closed, in-cell, unlocked, untrapped door -- keep walking
-            Blocked, // a door is ahead we must NOT open (locked / trapped / teleport) -- stop the walk
+            Opened, // requested normal activation of an in-cell door
+            Blocked, // reported a blocking door that needs manual intervention
         };
 
         bool rebuildPath(bool initial = false, const CrossingPlan* offered = nullptr);
@@ -190,23 +190,9 @@ namespace MWAccessibility
         // empty Ptr if what's ahead is static geometry (or nothing). \p yaw is
         // the player's current facing.
         MWWorld::Ptr detectBlockingActor(const MWWorld::Ptr& player, const osg::Vec3f& playerPos, float yaw) const;
-        // Probe straight ahead for a CLOSED door blocking the path and, if found,
-        // open it and keep walking. The navmesh routes THROUGH doors (the player
-        // agent has Flag_openDoor), assuming they'll be opened -- but nothing in
-        // auto-walk actuated them, so the player just wedged against a shut door.
-        // We only ever OPEN a door that is closed, in-cell (non-teleport),
-        // unlocked, and UNTRAPPED. The other cases are reported and stop the walk
-        // rather than being forced:
-        //   - teleport door: walking the player through would yank them into a
-        //     cell they didn't choose to enter;
-        //   - locked door: we can't pick it mid-walk, and grinding against it just
-        //     spun the recovery wiggle pointlessly;
-        //   - TRAPPED door: actuating it would spring the trap on the player --
-        //     potentially lethal -- so we must never auto-open it.
-        // Returns DoorProbe::Opened (door opened; caller refreshes budgets and
-        // keeps walking), DoorProbe::Blocked (a door we must not open is in the
-        // way; caller announces via the give-up path and stops), or
-        // DoorProbe::None (no closed door ahead; caller continues as before).
+        // Only activate ordinary, untrapped doors across our route. Locked
+        // doors require a carried key and a clear activation query. A script
+        // can veto activation, so check the panel after the normal swing delay.
         //
         // \p yaw is the heading to probe along -- but note that NO single heading
         // is reliable on its own. The facing skims past the door once a recovery
@@ -220,9 +206,8 @@ namespace MWAccessibility
         // check. \p announce is false for a routine door opened cleanly on
         // approach; the unsafe cases still speak when they stop the walk.
         //
-        // \p blockOnUnopenable decides what a LOCKED or TRAPPED door means. Such a
-        // door is never auto-opened either way -- this only chooses whether to
-        // also stop the walk. True for the contact probes, which fire only when we
+        // \p blockOnUnopenable decides whether to stop at a door we cannot open.
+        // True for the contact probes, which fire only when we
         // are already wedged (so the door really is in our way, and naming it
         // beats a generic "Stuck"). False for the approach fan, which deliberately
         // looks wide and far and so also sees doors we are merely walking past --
@@ -538,6 +523,7 @@ namespace MWAccessibility
         // than lasting the whole walk, so a door that genuinely failed to open
         // (an NPC stood in its arc, say) is retried instead of being written off.
         MWWorld::Ptr mLastOpenedDoor;
+        bool mCheckingKeyDoor = false;
         float mLastOpenedDoorTimer = 0.0f;
 
         // One final approach per leg, either a checked straight line or

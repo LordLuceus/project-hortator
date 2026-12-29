@@ -24,6 +24,7 @@
 #include "../mwbase/world.hpp"
 #include "../mwphysics/raycasting.hpp"
 #include "../mwworld/class.hpp"
+#include "../mwworld/containerstore.hpp"
 #include "../mwworld/doorstate.hpp"
 
 namespace MWAccessibility
@@ -288,11 +289,12 @@ namespace MWAccessibility
             = MWPhysics::CollisionType_World | MWPhysics::CollisionType_HeightMap | MWPhysics::CollisionType_Door;
         // An ordinary closed door is a traversable part of a route. The
         // live door probe will open it before walking through. Never ignore
-        // a locked, trapped or teleport door, or solid geometry behind it.
+        // a lock without its key, a trap, a teleport door, or solid geometry behind it.
         const auto obstacle = [&](const osg::Vec3f& a, const osg::Vec3f& b) {
             const auto hit = mPhysics.castRay(a, b, mask);
             const auto& door = hit.mHitObject;
-            if (!hit.mHit || door.isEmpty() || door.getCellRef().getTeleport() || door.getCellRef().isLocked()
+            if (!hit.mHit || door.isEmpty() || door.getCellRef().getTeleport()
+                || (door.getCellRef().isLocked() && (!isClosedWalkDoor(door) || !hasDoorKey(mWalker, door)))
                 || !door.getCellRef().getTrap().empty()
                 || (!isClosedWalkDoor(door) && Scanner::scriptedDoorState(door) != Scanner::ScriptedDoorState::Closed))
                 return hit;
@@ -665,6 +667,21 @@ namespace MWAccessibility
         return delta * heading > 0.f && connects(pos, bank);
     }
 
+    WalkBlockage::Type walkDoorBlockage(const MWWorld::CellRef& ref, bool hasKey)
+    {
+        if (!ref.getTrap().empty())
+            return WalkBlockage::Type::Trapped;
+        if (ref.isLocked() && (ref.getKey().empty() || !hasKey || ref.getTeleport()))
+            return WalkBlockage::Type::Locked;
+        return WalkBlockage::Type::None;
+    }
+
+    bool hasDoorKey(const MWWorld::Ptr& player, const MWWorld::Ptr& door)
+    {
+        const auto& key = door.getCellRef().getKey();
+        return !key.empty() && !player.isEmpty() && !player.getClass().getContainerStore(player).search(key).isEmpty();
+    }
+
     bool isClosedWalkDoor(const MWWorld::Ptr& door)
     {
         if (door.getType() != ESM::Door::sRecordId || door.getClass().getDoorState(door) != MWWorld::DoorState::Idle)
@@ -822,13 +839,19 @@ namespace MWAccessibility
             const osg::Vec3f up(0, 0, 40);
             const auto hit = physics->castRay(a + up, b + up, MWPhysics::CollisionType_Door);
             const auto& door = hit.mHitObject;
-            if (hit.mHit && !door.isEmpty() && door != target && isClosedWalkDoor(door)
-                && (door.getCellRef().isLocked() || !door.getCellRef().getTrap().empty()))
+            if (hit.mHit && !door.isEmpty() && door != target && isClosedWalkDoor(door))
             {
-                if (reason)
-                    reason->mType = door.getCellRef().isLocked() ? WalkBlockage::Type::Locked
-                                                               : WalkBlockage::Type::Trapped;
-                return true;
+                const auto& ref = door.getCellRef();
+                const auto type = walkDoorBlockage(ref, ref.isLocked() && hasDoorKey(player, door));
+                if (type != WalkBlockage::Type::None)
+                {
+                    if (reason)
+                    {
+                        reason->mDoor = ref.getRefNum();
+                        reason->mType = type;
+                    }
+                    return true;
+                }
             }
             if (!isWalkPassageTooNarrow(*physics, a, b, radius, reason ? &reason->mCentre : nullptr))
                 return false;
