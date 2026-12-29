@@ -4,6 +4,12 @@ A running log of screen-reader accessibility features added to this OpenMW fork.
 Newest changes are listed first. (OpenMW's own engine changelog lives in
 `CHANGELOG.md`.)
 
+## 2026-12-29 — OpenMW 0.52.0 final release
+
+- Updated from RC4 to OpenMW 0.52.0 final. This fixes a lighting problem
+  on Windows PCs with Intel Gen8 graphics. Install the full Hortator beta
+  to get the updated shaders. The engine-only patch leaves them unchanged.
+
 ## 2026-12-29 — Choosing a dangerous crossing
 
 - Auto-walk now pauses for your decision even when it expects a fall,

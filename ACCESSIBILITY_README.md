@@ -8,9 +8,9 @@ low-vision players can play Morrowind by ear.
 This is a **beta**. Things may be rough or incomplete. Please report problems —
 see **Reporting problems** at the bottom.
 
-This development build is based on **OpenMW 0.52.0 RC4** (upstream revision
-`f5641620fc`). See the
-[upstream RC4 release notes](https://github.com/OpenMW/openmw/releases/tag/openmw-52-rc4)
+This beta uses the final release of **OpenMW 0.52.0** (upstream revision
+`6624b6b935`). See the
+[OpenMW 0.52.0 release notes](https://github.com/OpenMW/openmw/releases/tag/openmw-0.52.0)
 for engine changes and known issues.
 
 ### The other documents in this package
